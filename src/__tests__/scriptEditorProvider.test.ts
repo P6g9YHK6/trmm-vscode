@@ -1,0 +1,84 @@
+import { describe, it, expect, vi, beforeEach } from 'vitest';
+
+// Tiny text document + editor double that applies line-range replacements
+const h = vi.hoisted(() => {
+  class Range {
+    constructor(public sl: number, public sc: number, public el: number, public ec: number) {}
+  }
+  function makeEditor(fsPath: string, initial: string) {
+    let text = initial;
+    const document = {
+      uri: { fsPath, scheme: 'file' },
+      getText: () => text,
+      get lineCount() { return text.split('\n').length; },
+      lineAt: (i: number) => ({ text: text.split('\n')[i] ?? '' }),
+      save: vi.fn(async () => true),
+    };
+    const offset = (l: number, c: number) => {
+      const lines = text.split('\n');
+      let o = 0;
+      for (let i = 0; i < Math.min(l, lines.length); i++) o += lines[i].length + 1;
+      return Math.min(o + c, text.length);
+    };
+    const editor = {
+      document,
+      viewColumn: 1,
+      edit: vi.fn(async (cb: (b: { replace(r: Range, t: string): void }) => void) => {
+        cb({ replace: (r, t) => { text = text.slice(0, offset(r.sl, r.sc)) + t + text.slice(offset(r.el, r.ec)); } });
+        return true;
+      }),
+      setText: (t: string) => { text = t; },
+    };
+    return editor;
+  }
+  return { Range, makeEditor, editor: undefined as any };
+});
+
+vi.mock('vscode', () => ({
+  Range: h.Range,
+  window: {
+    get activeTextEditor() { return h.editor; },
+    createOutputChannel: () => ({ appendLine() {}, clear() {}, show() {} }),
+    onDidChangeActiveTextEditor: () => ({ dispose() {} }),
+    showTextDocument: vi.fn(),
+    showWarningMessage: vi.fn(),
+  },
+  workspace: {
+    getConfiguration: () => ({ get: (_k: string, d: unknown) => d }),
+    onDidChangeTextDocument: () => ({ dispose() {} }),
+    openTextDocument: vi.fn(async () => ({})),
+  },
+  commands: { executeCommand: vi.fn() },
+}));
+
+import { ScriptEditorProvider } from '../views/ScriptEditorProvider';
+import { buildFileContent, parseMetadata, computeMetaHash, ScriptMetadata } from '../sync/metadata';
+import { sha256 } from '../sync/hash';
+
+function baseMeta(): ScriptMetadata {
+  const m: ScriptMetadata = {
+    name: 'A', description: 'old', shell: 'powershell', category: '', supported_platforms: [], args: [],
+    env_vars: [], default_timeout: 90, run_as_user: false, syntax: '', favorite: false, hidden: false,
+    code_hash: sha256('Write-Host 1'), ids: { abcdef12: 1 },
+  };
+  m.meta_hash = computeMetaHash(m);
+  return m;
+}
+
+const logger = { appendLine() {}, verbose() {}, show() {} };
+
+describe('ScriptEditorProvider field updates', () => {
+  beforeEach(() => { vi.useFakeTimers(); });
+
+  it('leaves meta_hash at the last synced value so push sees the edit', async () => {
+    const meta = baseMeta();
+    h.editor = h.makeEditor('/x/scripts/A.ps1', buildFileContent('Write-Host 1', meta));
+    const p = new ScriptEditorProvider({} as any, logger);
+    await (p as any)._handleFieldUpdate('description', 'new');
+    await vi.runAllTimersAsync();
+    const parsed = parseMetadata(h.editor.document.getText(), 'powershell')!;
+    expect(parsed.metadata.description).toBe('new');
+    expect(parsed.metadata.meta_hash).toBe(meta.meta_hash);
+    expect(computeMetaHash(parsed.metadata)).not.toBe(parsed.metadata.meta_hash);
+  });
+});
