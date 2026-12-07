@@ -41,9 +41,19 @@ export function isScriptFile(filePath: string): boolean {
   return ext in EXT_TO_SHELL;
 }
 
+const WINDOWS_RESERVED = /^(con|prn|aux|nul|com[1-9]|lpt[1-9])(\..*)?$/i;
+
+// One path segment that is valid on Windows, macOS and Linux and can't point elsewhere:
+// no separators or control characters, no leading dots (hidden folders are skipped by the
+// scanners), no trailing dots or spaces, and no reserved device names like CON or NUL
 export function sanitizeName(name: string | null | undefined): string {
   if (!name) return 'unnamed';
-  return name.replace(/[<>:"/\\|?*]/g, '').trim() || 'unnamed';
+  const s = name
+    .replace(/[<>:"/\\|?*\x00-\x1f]/g, '')
+    .trim()
+    .replace(/^[. ]+|[. ]+$/g, '');
+  if (!s) return 'unnamed';
+  return WINDOWS_RESERVED.test(s) ? `${s}_` : s;
 }
 
 // "a/b" categories map to nested folders; "." and ".." segments are dropped so a
@@ -52,8 +62,9 @@ export function categorySegments(category: string | null | undefined): string[] 
   if (!category) return [];
   return category
     .split(/[/\\]/)
-    .map(seg => seg.replace(/[<>:"|?*]/g, '').trim())
-    .filter(seg => seg && seg !== '.' && seg !== '..');
+    .filter(seg => seg.trim() && !/^\s*\.+\s*$/.test(seg))
+    .map(seg => sanitizeName(seg))
+    .filter(seg => seg !== 'unnamed');
 }
 
 // Inverse of categorySegments for a folder relative to scripts/

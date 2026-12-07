@@ -498,3 +498,16 @@ describe('single file push', () => {
     expect(api.calls.filter(c => c.m === 'PUT')).toHaveLength(1);
   });
 });
+
+describe('unsafe report names', () => {
+  it('keeps a report named ".." inside reports/', async () => {
+    fakeApi([], [], [{
+      id: 9, name: '..', template_md: 'evil', template_css: '', template_variables: '',
+      type: 'markdown', depends_on: [], template_html: null,
+    }]);
+    await pull('api', undefined, true);
+    expect(fs.existsSync(path.join(dir, 'meta.json'))).toBe(false);
+    expect(fs.existsSync(path.join(dir, 'template.md'))).toBe(false);
+    expect(fs.readFileSync(path.join(dir, 'reports', 'unnamed', 'template.md'), 'utf8')).toBe('evil');
+  });
+});
