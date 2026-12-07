@@ -104,14 +104,14 @@ export async function activate(context: vscode.ExtensionContext) {
       );
       if (confirmed !== 'Reset') { return; }
 
+      // Every setting the extension contributes, so the list can't drift from package.json
       const cfg = vscode.workspace.getConfiguration('trmm');
-      await cfg.update('apiUrl', undefined, vscode.ConfigurationTarget.Global);
-      await cfg.update('apiKey', undefined, vscode.ConfigurationTarget.Global);
-      await cfg.update('syncFolder', undefined, vscode.ConfigurationTarget.Global);
-      await cfg.update('autoSync', undefined, vscode.ConfigurationTarget.Global);
-      await cfg.update('autoSaveDelay', undefined, vscode.ConfigurationTarget.Global);
-      await cfg.update('remoteName', undefined, vscode.ConfigurationTarget.Global);
-      await clearSecretApiKey();
+      const properties = context.extension.packageJSON?.contributes?.configuration?.properties ?? {};
+      for (const fullKey of Object.keys(properties)) {
+        await cfg.update(fullKey.replace(/^trmm\./, ''), undefined, vscode.ConfigurationTarget.Global);
+      }
+      await context.secrets.delete('trmm.apiKey');
+      clearSecretApiKey();
       await context.globalState.update('trmm.setupCompleted', false);
       await context.globalState.update('trmm.lastSync', undefined);
 

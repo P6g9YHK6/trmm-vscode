@@ -117,6 +117,11 @@
         "description": "Guided setup for API URL, key, sync folder, and preferences"
       },
       {
+        "command": "trmm.resetSettings",
+        "title": "TRMM: Reset Settings",
+        "description": "Reset all TRMM settings to defaults and remove the stored API key"
+      },
+      {
         "command": "trmm.debugAuth",
         "title": "TRMM: Debug Auth",
         "description": "Show API authentication details in the output panel"
