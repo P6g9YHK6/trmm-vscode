@@ -11,8 +11,8 @@ export function makeConflictResolver(): ConflictResolver | undefined {
 
   return async (filePath: string, direction: 'pull' | 'push', localContent?: string, apiContent?: string) => {
     const relPath = path.basename(filePath);
-    const dirLabel = path.dirname(path.relative(config.syncFolder, filePath));
-    const label = dirLabel ? `${dirLabel}/${relPath}` : relPath;
+    // Always "/" in the label, whatever the OS separator is
+    const label = path.relative(config.syncFolder, filePath).split(path.sep).join('/') || relPath;
     const directionLabel = direction === 'pull' ? 'API changed' : 'Local changed';
 
     if (localContent && apiContent) {
