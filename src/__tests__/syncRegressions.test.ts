@@ -316,3 +316,32 @@ describe('report pull conflicts', () => {
     expect(JSON.parse(fs.readFileSync(path.join(dir, 'reports', 'Monthly', 'meta.json'), 'utf8')).depends_on).toEqual(['x']);
   });
 });
+
+describe('damaged metadata block', () => {
+  it('skips the file with an error instead of creating a duplicate or deleting the original', async () => {
+    const api = fakeApi([script()]);
+    await pull();
+    edit(fileA(), '--- TRMM METADATA END ---', '--- TRMM METADATA END');
+    const r = await push();
+    expect(r.created).toBe(0);
+    expect(r.deleted).toBe(0);
+    expect(r.errors.join()).toMatch(/damaged/);
+    expect(api.scripts).toHaveLength(1);
+    // the id is still tracked, so a second push doesn't delete it either
+    const r2 = await push();
+    expect(r2.deleted).toBe(0);
+  });
+});
+
+describe('pull over an unparsable file', () => {
+  it('asks before replacing a file whose metadata block is damaged', async () => {
+    fakeApi([script()]);
+    await pull();
+    edit(fileA(), 'Write-Host 1', 'Write-Host mine');
+    edit(fileA(), '--- TRMM METADATA END ---', '--- TRMM METADATA END');
+    const onConflict = vi.fn().mockResolvedValue('local');
+    await pull('ask', onConflict);
+    expect(onConflict).toHaveBeenCalledTimes(1);
+    expect(fs.readFileSync(fileA(), 'utf8')).toContain('Write-Host mine');
+  });
+});

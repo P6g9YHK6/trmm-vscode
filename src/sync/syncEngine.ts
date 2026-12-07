@@ -2,7 +2,7 @@ import * as fs from 'fs';
 import * as path from 'path';
 import * as vscode from 'vscode';
 import { TrmmApi, ScriptHeader, ScriptDownload, SnippetHeader } from '../api/trmmApi';
-import { parseMetadata, parseBlockCommentMetadata, buildFileContent, buildSnippetFileContent, ScriptMetadata, computeMetaHash } from './metadata';
+import { parseMetadata, parseBlockCommentMetadata, buildFileContent, buildSnippetFileContent, ScriptMetadata, computeMetaHash, hasMetadataMarker } from './metadata';
 import { sha256, hashUrl } from './hash';
 import { buildScriptPath, sanitizeName, inferShell, isScriptFile } from '../utils/pathBuilder';
 import { getConfig } from '../utils/config';
@@ -290,10 +290,24 @@ export async function pullFromApi(
               outputChannel.appendLine(`  ⏭️ Kept local: ${s.category}/${s.name}`);
             }
           }
-        } else {
+        } else if (existing.trimEnd() === newCode) {
           writeFile(filePath, apiContent);
           result.pulled++;
           outputChannel.appendLine(`  📥 Added metadata to existing file: ${s.category}/${s.name}`);
+        } else {
+          // Unparsable or metadata-less file with different code: never overwrite silently
+          const action = await resolveConflict(filePath, 'pull', strategy, onConflict, existing, apiContent);
+          if (action === 'api-all' || action === 'local-all') {
+            strategy = action === 'api-all' ? 'api' : 'local';
+          }
+          if (action === 'api' || action === 'api-all') {
+            writeFile(filePath, apiContent);
+            result.pulled++;
+            outputChannel.appendLine(`  📥 Overwrote local (API won): ${s.category}/${s.name}`);
+          } else {
+            result.skipped++;
+            outputChannel.appendLine(`  ⏭️ Kept local: ${s.category}/${s.name}`);
+          }
         }
       } else {
         writeFile(filePath, apiContent);
@@ -545,6 +559,8 @@ export async function pushToApi(
     }
   }
 
+  const brokenFiles = new Set<string>();
+
   if (enableScripts !== false && fs.existsSync(scriptsDir)) {
     const scriptFiles = findFiles(scriptsDir);
     outputChannel.verbose(`Found ${scriptFiles.length} script files to check`);
@@ -718,6 +734,10 @@ export async function pushToApi(
             outputChannel.appendLine(`  ❌ ${msg}`);
           }
         }
+      } else if (hasMetadataMarker(content)) {
+        brokenFiles.add(relPath);
+        result.errors.push(`Skipped ${relPath}: metadata block is damaged (check the BEGIN/END marker lines)`);
+        outputChannel.appendLine(`  ❌ Damaged metadata block, skipped: ${relPath}`);
       } else {
         const rawContent = content.trim();
         if (!rawContent) { result.skipped++; continue; }
@@ -799,6 +819,13 @@ export async function pushToApi(
     const liveScriptIds = new Set(
       Object.values(newManifest.files).filter(e => e.type === 'script').map(e => e.id),
     );
+    for (const relPath of brokenFiles) {
+      const entry = manifest.files[relPath];
+      if (entry) {
+        liveScriptIds.add(entry.id);
+        newManifest.files[relPath] = entry;
+      }
+    }
     for (const [relPath, entry] of Object.entries(manifest.files)) {
       if (entry.type !== 'script') continue;
       if (!liveScriptIds.has(entry.id)) {

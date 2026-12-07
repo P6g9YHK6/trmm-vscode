@@ -42,6 +42,11 @@ function defaultMetadata(): ScriptMetadata {
   };
 }
 
+// True when the text looks like it has a metadata block, parsable or not
+export function hasMetadataMarker(content: string): boolean {
+  return content.includes(BEGIN_MARKER) || content.includes(BLOCK_BEGIN_MARKER);
+}
+
 export function getCommentPrefix(shell: string): string {
   return COMMENT_PREFIX[shell] || '# ';
 }
