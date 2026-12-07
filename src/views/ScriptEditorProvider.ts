@@ -57,6 +57,7 @@ export class ScriptEditorProvider implements vscode.WebviewViewProvider {
   private _debounceTimer?: ReturnType<typeof setTimeout>;
   private _pendingEditor?: vscode.TextEditor;
   private _pendingFields = new Map<string, string>();
+  private _viewDisposables: vscode.Disposable[] = [];
   private _isUpdating = false;
   private _lastValidMetadata: { hasScript: true; metadata: ScriptMetadata & { script_body: string; _hasApiId: boolean; _format: string } } | null = null;
 
@@ -70,13 +71,21 @@ export class ScriptEditorProvider implements vscode.WebviewViewProvider {
     _context: vscode.WebviewViewResolveContext,
     _token: vscode.CancellationToken,
   ) {
+    // The view is rebuilt every time it is reopened; drop the old view's listeners
+    this._disposeViewListeners();
     this._view = webviewView;
     webviewView.webview.options = { enableScripts: true };
     const config = getConfig();
     const configErr = validateConfig(config);
     webviewView.webview.html = getWebviewHtml(!configErr, configErr || undefined);
 
-    webviewView.webview.onDidReceiveMessage(this._handleMessage.bind(this));
+    this._viewDisposables.push(
+      webviewView.webview.onDidReceiveMessage(this._handleMessage.bind(this)),
+      webviewView.onDidDispose(() => {
+        this._disposeViewListeners();
+        if (this._view === webviewView) this._view = undefined;
+      }),
+    );
 
     this._syncFromActiveEditor();
     this._fetchCategories();
@@ -112,16 +121,21 @@ export class ScriptEditorProvider implements vscode.WebviewViewProvider {
   }
 
   private _registerDocumentListeners() {
-    vscode.workspace.onDidChangeTextDocument(e => {
-      if (this._isUpdating) return;
-      if (e.document === vscode.window.activeTextEditor?.document) {
+    this._viewDisposables.push(
+      vscode.workspace.onDidChangeTextDocument(e => {
+        if (this._isUpdating) return;
+        if (e.document === vscode.window.activeTextEditor?.document) {
+          this._syncFromActiveEditor();
+        }
+      }),
+      vscode.window.onDidChangeActiveTextEditor(() => {
         this._syncFromActiveEditor();
-      }
-    });
+      }),
+    );
+  }
 
-    vscode.window.onDidChangeActiveTextEditor(() => {
-      this._syncFromActiveEditor();
-    });
+  private _disposeViewListeners() {
+    for (const d of this._viewDisposables.splice(0)) d.dispose();
   }
 
   private _syncFromActiveEditor() {

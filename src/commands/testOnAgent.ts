@@ -6,6 +6,8 @@ import { inferShell } from '../utils/pathBuilder';
 import { Logger, toErrorMessage } from '../logger';
 
 let agentCache: Agent[] = [];
+// Reused across runs; a new channel per run piled up in the Output dropdown
+let testOutput: vscode.OutputChannel | undefined;
 let cachedApiUrl = '';
 
 export function registerTestOnAgentCommand(context: vscode.ExtensionContext, outputChannel: Logger) {
@@ -55,7 +57,8 @@ export function registerTestOnAgentCommand(context: vscode.ExtensionContext, out
         parsed.metadata.default_timeout = 90;
       }
 
-      const testOutput = vscode.window.createOutputChannel('TRMM Test Result');
+      testOutput ??= vscode.window.createOutputChannel('TRMM Test Result');
+      testOutput.clear();
       testOutput.show(true);
       testOutput.appendLine(`🧪 Testing "${parsed.metadata.name}" on ${agentPick.label}...`);
       testOutput.appendLine(`Shell: ${parsed.metadata.shell}, Timeout: ${parsed.metadata.default_timeout}s`);

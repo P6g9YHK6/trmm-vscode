@@ -144,4 +144,23 @@ describe('ScriptEditorProvider field updates', () => {
       fs.rmSync(root, { recursive: true, force: true });
     }
   });
+
+  it('disposes the previous view listeners when the view is resolved again', async () => {
+    const vscode: any = await import('vscode');
+    const disposed: number[] = [];
+    let n = 0;
+    const track = () => { const id = n++; return { dispose: () => disposed.push(id) }; };
+    vscode.workspace.onDidChangeTextDocument = track;
+    vscode.window.onDidChangeActiveTextEditor = track;
+    const view = () => ({
+      webview: { options: {}, html: '', onDidReceiveMessage: track, postMessage: () => Promise.resolve(true) },
+      onDidDispose: track,
+    });
+    h.editor = undefined;
+    const p = new ScriptEditorProvider({} as any, logger);
+    p.resolveWebviewView(view() as any, {} as any, {} as any);
+    expect(disposed).toEqual([]);
+    p.resolveWebviewView(view() as any, {} as any, {} as any);
+    expect(disposed.sort()).toEqual([0, 1, 2, 3]);
+  });
 });
