@@ -101,7 +101,13 @@ export function writeReportFiles(reportFolder: string, meta: ReportMeta, content
     }
   }
   writeFile(mp, JSON.stringify(meta, null, 2));
-  writeFile(templatePath(reportFolder, meta.type), content.template_md);
+  // Only one template file per report: drop the ones left over from a type change
+  const current = templatePath(reportFolder, meta.type);
+  for (const ext of ['.md', '.html', '.txt', '.j2']) {
+    const other = path.join(reportFolder, `template${ext}`);
+    if (other !== current) deleteFile(other);
+  }
+  writeFile(current, content.template_md);
   writeFile(stylePath(reportFolder), content.template_css);
   writeFile(variablesPath(reportFolder), content.template_variables);
 }

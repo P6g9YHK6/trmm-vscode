@@ -584,3 +584,17 @@ describe('encodings and line endings', () => {
     expect(api.scripts[0].body).toBe('a\r\nc');
   });
 });
+
+describe('report type change', () => {
+  it('replaces template.md with template.html when the type changes', async () => {
+    const api = fakeApi([], [], [{
+      id: 7, name: 'Monthly', template_md: '# md', template_css: '', template_variables: '',
+      type: 'markdown', depends_on: [], template_html: null,
+    }]);
+    await pull('api', undefined, true);
+    api.reports[0].type = 'html';
+    api.reports[0].template_md = '<h1>html</h1>';
+    await pull('api', undefined, true);
+    expect(fs.readdirSync(path.join(dir, 'reports', 'Monthly')).sort()).toEqual(['meta.json', 'style.css', 'template.html', 'variables.yaml']);
+  });
+});
