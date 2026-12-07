@@ -1,0 +1,136 @@
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
+import * as fs from 'fs';
+import * as path from 'path';
+
+vi.mock('axios', async () => {
+  const actual = await vi.importActual<typeof import('axios')>('axios');
+  return { ...actual, default: { create: vi.fn() } };
+});
+vi.mock('../sync/gitSync', () => ({ commitSyncChanges: vi.fn() }));
+vi.mock('vscode', () => ({
+  workspace: { getConfiguration: vi.fn(() => ({ get: vi.fn((_k: string, d: unknown) => d) })) },
+  window: { showWarningMessage: vi.fn().mockResolvedValue('Rebuild from local') },
+}));
+
+import axios from 'axios';
+import { pullFromApi, pushToApi } from '../sync/syncEngine';
+import { buildScriptPath } from '../utils/pathBuilder';
+
+const API = 'https://rmm.example.com';
+const log = { appendLine: vi.fn(), show: vi.fn(), verbose: vi.fn() };
+
+type FakeScript = { id: number; name: string; description: string; shell: string; category: string; body: string; [k: string]: unknown };
+type FakeSnippet = { id: number; name: string; code: string };
+
+// Minimal in-memory TRMM API covering the endpoints the sync engine uses
+function fakeApi(scripts: FakeScript[], snippets: FakeSnippet[] = [], reports: any[] = []) {
+  const calls: { m: string; url: string; data?: any }[] = [];
+  const state = { snippetsFail: false };
+  let nextId = 1000;
+  const header = (s: FakeScript) => ({
+    args: [], env_vars: [], default_timeout: 90, run_as_user: false, syntax: '', favorite: false,
+    hidden: false, supported_platforms: [], script_type: 'userdefined', ...s,
+  });
+  const client = {
+    get: vi.fn(async (url: string) => {
+      calls.push({ m: 'GET', url });
+      if (url === '/scripts/') return { data: scripts.map(header), status: 200 };
+      if (url === '/scripts/snippets/') {
+        if (state.snippetsFail) throw new Error('network down');
+        return { data: snippets, status: 200 };
+      }
+      if (url === '/reporting/templates/') return { data: reports };
+      let m = url.match(/^\/scripts\/(\d+)\/download\/$/);
+      if (m) return { data: { code: scripts.find(x => x.id === +m![1])!.body, filename: 'x' } };
+      m = url.match(/^\/reporting\/templates\/(\d+)\/$/);
+      if (m) return { data: reports.find(r => r.id === +m![1]) };
+      return { data: [] };
+    }),
+    post: vi.fn(async (url: string, data: any) => {
+      calls.push({ m: 'POST', url, data });
+      if (url === '/scripts/') { scripts.push({ ...data, id: nextId++, body: data.script_body }); return { data: 'ok' }; }
+      if (url === '/scripts/snippets/') { snippets.push({ ...data, id: nextId++ }); return { data: 'ok' }; }
+      if (url === '/reporting/templates/') { const r = { ...data, id: nextId++ }; reports.push(r); return { data: r }; }
+      return { data: {} };
+    }),
+    put: vi.fn(async (url: string, data: any) => {
+      calls.push({ m: 'PUT', url, data });
+      let m = url.match(/^\/scripts\/(\d+)\/$/);
+      if (m) Object.assign(scripts.find(x => x.id === +m![1])!, data, { body: data.script_body });
+      m = url.match(/^\/scripts\/snippets\/(\d+)\/$/);
+      if (m) Object.assign(snippets.find(x => x.id === +m![1])!, data);
+      m = url.match(/^\/reporting\/templates\/(\d+)\/$/);
+      if (m) Object.assign(reports.find(x => x.id === +m![1])!, data);
+      return { data: {} };
+    }),
+    delete: vi.fn(async (url: string) => { calls.push({ m: 'DELETE', url }); return {}; }),
+    interceptors: { response: { use: () => {} } },
+  };
+  (axios.create as any).mockReturnValue(client);
+  return { calls, scripts, snippets, reports, state };
+}
+
+let dir: string;
+beforeEach(() => {
+  fs.mkdirSync(path.join(__dirname, '..', '..', '.test-tmp'), { recursive: true });
+  dir = fs.mkdtempSync(path.join(__dirname, '..', '..', '.test-tmp', 'regress-'));
+});
+afterEach(() => { fs.rmSync(dir, { recursive: true, force: true }); });
+
+function pull(strategy: 'ask' | 'local' | 'api' = 'api', onConflict?: any, reports = false) {
+  return pullFromApi(API, 'k', dir, log, strategy, onConflict, true, reports, false);
+}
+function push(staleStrategy: 'skip' | 'overwrite' = 'skip', reports = false) {
+  return pushToApi(API, 'k', dir, log, 'api', undefined, undefined, staleStrategy, true, reports, false);
+}
+function script(over: Partial<FakeScript> = {}): FakeScript {
+  return { id: 1, name: 'A', description: '', shell: 'powershell', category: '', body: 'Write-Host 1', ...over };
+}
+const fileA = () => buildScriptPath(dir, 'A', '', 'powershell');
+const edit = (f: string, from: string | RegExp, to: string) => fs.writeFileSync(f, fs.readFileSync(f, 'utf8').replace(from, to));
+
+describe('pull change detection', () => {
+  it('keeps a local-only code edit without raising a conflict', async () => {
+    fakeApi([script()]);
+    await pull();
+    edit(fileA(), 'Write-Host 1', 'Write-Host local');
+    const onConflict = vi.fn().mockResolvedValue('api');
+    await pull('ask', onConflict);
+    await pull('api');
+    expect(onConflict).not.toHaveBeenCalled();
+    expect(fs.readFileSync(fileA(), 'utf8')).toContain('Write-Host local');
+  });
+
+  it('applies an API metadata-only change to an untouched file without a conflict', async () => {
+    const api = fakeApi([script({ description: 'old' })]);
+    await pull();
+    api.scripts[0].description = 'new';
+    const onConflict = vi.fn().mockResolvedValue('local');
+    const r = await pull('ask', onConflict);
+    expect(onConflict).not.toHaveBeenCalled();
+    expect(r.pulled).toBe(1);
+    expect(fs.readFileSync(fileA(), 'utf8')).toContain('description: new');
+  });
+
+  it('still raises a conflict when both sides changed', async () => {
+    const api = fakeApi([script()]);
+    await pull();
+    edit(fileA(), 'Write-Host 1', 'Write-Host mine');
+    api.scripts[0].body = 'Write-Host theirs';
+    const onConflict = vi.fn().mockResolvedValue('local');
+    await pull('ask', onConflict);
+    expect(onConflict).toHaveBeenCalledTimes(1);
+    expect(fs.readFileSync(fileA(), 'utf8')).toContain('Write-Host mine');
+  });
+
+  it('keeps a local-only snippet edit without raising a conflict', async () => {
+    fakeApi([], [{ id: 5, name: 'Snip', code: 'a' }]);
+    await pull();
+    const f = path.join(dir, 'snippets', 'Snip.ps1');
+    edit(f, /^a/, 'local');
+    const onConflict = vi.fn().mockResolvedValue('api');
+    await pull('ask', onConflict);
+    expect(onConflict).not.toHaveBeenCalled();
+    expect(fs.readFileSync(f, 'utf8')).toMatch(/^local/);
+  });
+});

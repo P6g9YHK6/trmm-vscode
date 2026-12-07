@@ -247,15 +247,27 @@ export async function pullFromApi(
         if (apiContent === existing) {
           result.skipped++;
         } else if (existingParsed) {
-          const existingHash = sha256(existingParsed.code);
+          const localMeta = existingParsed.metadata;
+          const localCodeHash = sha256(existingParsed.code);
+          const localMetaHash = computeMetaHash(localMeta);
+          // Files written before meta_hash existed: treat their metadata as the baseline
+          const baseMetaHash = localMeta.meta_hash || localMetaHash;
+          const localChanged = localCodeHash !== localMeta.code_hash || localMetaHash !== baseMetaHash;
+          const apiChanged = newHash !== localMeta.code_hash || apiMeta.meta_hash !== baseMetaHash;
+          const converged = localCodeHash === newHash && localMetaHash === apiMeta.meta_hash;
 
-          if (existingHash === existingParsed.metadata.code_hash && existingHash !== newHash) {
+          if (!localChanged || converged) {
             writeFile(filePath, apiContent);
-            result.pulled++;
-            outputChannel.appendLine(`  📥 Updated: ${s.category}/${s.name}`);
-          } else if (buildFileContent(existingParsed.code, existingParsed.metadata) === apiContent) {
-            writeFile(filePath, apiContent);
-            outputChannel.appendLine(`  📋 Normalized metadata format: ${s.category}/${s.name}`);
+            if (apiChanged) {
+              result.pulled++;
+              outputChannel.appendLine(`  📥 Updated: ${s.category}/${s.name}`);
+            } else {
+              result.skipped++;
+              outputChannel.verbose(`  📋 Normalized metadata format: ${s.category}/${s.name}`);
+            }
+          } else if (!apiChanged) {
+            result.skipped++;
+            outputChannel.appendLine(`  ✏️ Local changes kept (not pushed yet): ${s.category}/${s.name}`);
           } else {
             const action = await resolveConflict(filePath, 'pull', strategy, onConflict, existing, apiContent);
             if (action === 'api-all' || action === 'local-all') {
@@ -314,8 +326,10 @@ export async function pullFromApi(
           if (parsed) {
             const existingHash = sha256(parsed.code);
             const newHash = sha256(newCode);
+            const localChanged = existingHash !== parsed.metadata.code_hash;
+            const apiChanged = newHash !== parsed.metadata.code_hash;
 
-            if (existingHash === parsed.metadata.code_hash && existingHash !== newHash) {
+            if (!localChanged && apiChanged) {
               writeFile(filePath, buildSnippetFileContent(newCode, {
                 ...parsed.metadata,
                 code_hash: newHash,
@@ -323,7 +337,7 @@ export async function pullFromApi(
               }));
               result.pulled++;
               outputChannel.appendLine(`  📥 Updated snippet: ${sn.name}`);
-            } else if (existingHash !== parsed.metadata.code_hash && existingHash !== newHash) {
+            } else if (localChanged && apiChanged && existingHash !== newHash) {
               const action = await resolveConflict(filePath, 'pull', strategy, onConflict, existing, newCode);
               if (action === 'api-all' || action === 'local-all') {
                 strategy = action === 'api-all' ? 'api' : 'local';
