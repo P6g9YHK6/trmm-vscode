@@ -48,4 +48,10 @@ describe('TrmmApi over HTTP', () => {
   it('explains authentication failures', async () => {
     await expect(new TrmmApi(srv.url, 'wrong').fetchScripts()).rejects.toThrow(/Authentication failed \(HTTP 401\).*trmm\.apiKey/);
   });
+
+  it('includes the reason the API gives for a rejected request', async () => {
+    srv.snippets.push({ id: 1, name: 'Taken', code: 'x' });
+    await expect(new TrmmApi(srv.url, srv.key).createSnippet({ name: 'Taken', code: 'y' }))
+      .rejects.toThrow(/400.*already exists/);
+  });
 });

@@ -148,6 +148,10 @@ export class TrmmApi {
           }
           if (status === 401 || status === 403) {
             error.message = `Authentication failed (HTTP ${status}) for ${config?.url ?? 'request'}: check trmm.apiKey and that the key's user has permission`;
+          } else if (status && error.response?.data) {
+            // Django REST puts the reason in the body ({"name": ["... already exists."]})
+            const detail = typeof error.response.data === 'string' ? error.response.data : JSON.stringify(error.response.data);
+            error.message = `${error.message}: ${detail.slice(0, 300)}`;
           }
           return Promise.reject(error);
         }
