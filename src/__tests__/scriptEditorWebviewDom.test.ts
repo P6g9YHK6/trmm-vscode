@@ -51,4 +51,18 @@ describe('editor panel rendering with hostile values', () => {
     button.click();
     expect(posted).toContainEqual({ type: 'testOnAgent', agentId: 'abc"def' });
   });
+
+  it('lists online agents first and tells apart agents with the same hostname', () => {
+    const { doc, send } = render();
+    send({ type: 'agentsUpdate', agents: [
+      { agent_id: 'aaaaaaaaa111111', hostname: 'Player-1', plat: 'linux', status: 'overdue', client_name: 'C', site_name: 'S' },
+      { agent_id: 'bbbbbbbbb222222', hostname: 'Player-1', plat: 'linux', status: 'online', client_name: 'C', site_name: 'S' },
+      { agent_id: 'ccccccccc333333', hostname: 'Unique', plat: 'windows', status: 'offline', client_name: 'C', site_name: 'S' },
+    ] });
+    const options = [...doc.querySelectorAll('.agent-option')] as HTMLElement[];
+    expect(options.map(o => o.dataset.id)).toEqual(['bbbbbbbbb222222', 'ccccccccc333333', 'aaaaaaaaa111111']);
+    expect(options[0].textContent).toContain('222222');
+    expect(options[0].querySelector('.agent-status')!.textContent).toBe('online');
+    expect(options[1].textContent).not.toContain('333333');
+  });
 });

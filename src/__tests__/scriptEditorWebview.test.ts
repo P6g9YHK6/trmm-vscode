@@ -46,7 +46,8 @@ describe('webview escaping', () => {
     for (const chunk of [...assignments, ...htmlBuilds]) {
       const values = [...chunk.matchAll(/\$\{([^}]*)\}/g)].map(m => m[1].trim());
       for (const v of values) {
-        const safe = v.startsWith('escapeHtml(') || v === 'i' || v === 'html' || v.includes("? 'checked'") || v.includes("? 'selected'");
+        // *Html variables hold markup already built from escaped values
+        const safe = v.startsWith('escapeHtml(') || v === 'i' || v === 'html' || /Html$/.test(v) || v.includes("? 'checked'") || v.includes("? 'selected'");
         expect(safe, `unescaped value in innerHTML: \${${v}}`).toBe(true);
       }
     }

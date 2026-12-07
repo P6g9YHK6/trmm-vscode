@@ -169,6 +169,8 @@ input[type="checkbox"] { accent-color: var(--focus-border); cursor: pointer; }
 .agent-option:hover { background: rgba(255,255,255,0.08); }
 .agent-option.selected { background: rgba(255,255,255,0.12); }
 .agent-option .agent-plat { opacity: 0.6; font-size: 11px; margin-left: 4px; }
+.agent-option .agent-status { float: right; font-size: 10px; opacity: 0.7; text-transform: uppercase; }
+.agent-option .agent-status.online { color: var(--vscode-testing-iconPassed, #73c991); opacity: 1; }
 #agent-selected { display: none; font-size: 11px; padding: 2px 6px; opacity: 0.7; margin-bottom: 4px; }
 #agent-loading { display: none; text-align: center; padding: 4px; opacity: 0.6; font-size: 11px; }
 #agent-error { display: none; color: var(--error-fg); font-size: 11px; padding: 4px; text-align: center; }
@@ -665,6 +667,9 @@ input[type="checkbox"] { accent-color: var(--focus-border); cursor: pointer; }
       clients[c][s].push(a);
     });
 
+    const hostCounts = {};
+    agents.forEach(a => { hostCounts[a.hostname] = (hostCounts[a.hostname] || 0) + 1; });
+
     let html = '';
     const clientKeys = Object.keys(clients).sort();
     clientKeys.forEach((c, ci) => {
@@ -672,9 +677,16 @@ input[type="checkbox"] { accent-color: var(--focus-border); cursor: pointer; }
       const siteKeys = Object.keys(clients[c]).sort();
       siteKeys.forEach(s => {
         html += \`<div class="agent-group-header site">\${escapeHtml(s)}</div>\`;
-        clients[c][s].forEach(a => {
+        // Online agents first; repeated hostnames get a short id so they can be told apart
+        const rank = a => (a.status === 'online' ? 0 : a.status === 'offline' ? 1 : 2);
+        clients[c][s].slice().sort((x, y) => rank(x) - rank(y) || String(x.hostname).localeCompare(String(y.hostname))).forEach(a => {
+          const dup = (hostCounts[a.hostname] || 0) > 1;
+          const idHint = dup ? ' · ' + String(a.agent_id).slice(-6) : '';
+          const statusHtml = a.status
+            ? '<span class="agent-status ' + escapeHtml(a.status) + '">' + escapeHtml(a.status) + '</span>'
+            : '';
           html += \`<div class="agent-option \${String(a.agent_id) === selectedAgentId ? 'selected' : ''}" data-id="\${escapeHtml(a.agent_id)}">
-            \${escapeHtml(a.hostname)}<span class="agent-plat">\${escapeHtml(a.plat || '')}</span>
+            \${escapeHtml(a.hostname)}<span class="agent-plat">\${escapeHtml((a.plat || '') + idHint)}</span>\${statusHtml}
           </div>\`;
         });
       });

@@ -41,10 +41,12 @@ export function registerTestOnAgentCommand(context: vscode.ExtensionContext, out
         await refreshAgents(config.apiUrl, config.apiKey, outputChannel);
       }
 
+      // Online agents first, with status shown: several agents can share a hostname
+      const rank = (a: Agent) => (a.status === 'online' ? 0 : a.status === 'offline' ? 1 : 2);
       const agentPick = await vscode.window.showQuickPick(
-        agentCache.map(a => ({
+        [...agentCache].sort((x, y) => rank(x) - rank(y) || x.hostname.localeCompare(y.hostname)).map(a => ({
           label: a.hostname,
-          description: a.plat || '',
+          description: [a.plat, a.status, a.client_name && a.site_name ? `${a.client_name} / ${a.site_name}` : ''].filter(Boolean).join(' · '),
           detail: a.agent_id,
           id: a.agent_id,
         })),

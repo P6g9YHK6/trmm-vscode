@@ -8,6 +8,7 @@ export interface Agent {
   version?: string;
   client_name?: string;
   site_name?: string;
+  status?: string;
 }
 
 export interface ScriptHeader {
