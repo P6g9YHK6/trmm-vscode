@@ -163,4 +163,15 @@ describe('ScriptEditorProvider field updates', () => {
     p.resolveWebviewView(view() as any, {} as any, {} as any);
     expect(disposed.sort()).toEqual([0, 1, 2, 3]);
   });
+
+  it('refuses to run a test on an agent the panel never listed', async () => {
+    h.editor = h.makeEditor('/x/scripts/A.ps1', buildFileContent('Write-Host 1', baseMeta()));
+    const lines: string[] = [];
+    const p = new ScriptEditorProvider({} as any, { appendLine: (l: string) => lines.push(l), verbose() {}, show() {} });
+    const testChannel = (p as any)._testOutputChannel;
+    const cleared = vi.spyOn(testChannel, 'clear');
+    await (p as any)._handleMessage({ type: 'testOnAgent', agentId: 'not-a-listed-agent' });
+    expect(cleared).not.toHaveBeenCalled();
+    expect(lines.join('\n')).toContain('Refusing test on unknown agent');
+  });
 });
