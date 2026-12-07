@@ -948,5 +948,5 @@ async function resolveConflict(
 ): Promise<'local' | 'api' | 'local-all' | 'api-all'> {
   if (strategy !== 'ask') return strategy;
   if (onConflict) return onConflict(_filePath, _direction, localContent, apiContent);
-  return 'api';
+  return 'local';
 }
