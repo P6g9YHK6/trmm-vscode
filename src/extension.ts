@@ -38,18 +38,6 @@ export async function activate(context: vscode.ExtensionContext) {
 
   outputChannel.appendLine('activated');
 
-  const setupDone = context.globalState.get<boolean>('trmm.setupCompleted', false);
-  const configErr = validateConfig(getConfig());
-  if (!setupDone || configErr) {
-    const choice = await vscode.window.showInformationMessage(
-      'TRMM extension needs configuration to sync scripts.',
-      'Set Up', 'Later'
-    );
-    if (choice === 'Set Up') {
-      await showSetupWizard(context);
-    }
-  }
-
   context.subscriptions.push(
     vscode.commands.registerCommand('trmm.setupWizard', () => showSetupWizard(context))
   );
@@ -64,7 +52,8 @@ export async function activate(context: vscode.ExtensionContext) {
   registerOpenSyncFolderCommand(context);
   registerImportFromGitCommand(context, outputChannel);
 
-  await registerGitPublishHook(context);
+  // Activating the git extension can take a while; nothing below depends on it
+  void registerGitPublishHook(context);
 
   context.subscriptions.push(
     vscode.commands.registerCommand('trmm.debugAuth', async () => {
@@ -142,6 +131,14 @@ export async function activate(context: vscode.ExtensionContext) {
     )
   );
 
+  // Not awaited: commands and views must be usable while the notification is open
+  const setupDone = context.globalState.get<boolean>('trmm.setupCompleted', false);
+  if (!setupDone || validateConfig(getConfig())) {
+    void vscode.window.showInformationMessage(
+      'TRMM extension needs configuration to sync scripts.',
+      'Set Up', 'Later'
+    ).then(choice => (choice === 'Set Up' ? showSetupWizard(context) : undefined));
+  }
 }
 
 async function registerGitPublishHook(context: vscode.ExtensionContext) {
