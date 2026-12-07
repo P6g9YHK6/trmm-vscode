@@ -183,3 +183,20 @@ describe('snippet fetch failure', () => {
     expect(fs.existsSync(f)).toBe(true);
   });
 });
+
+describe('report pull', () => {
+  const report = (over: any = {}) => ({
+    id: 7, name: 'Monthly', template_md: 'md', template_css: '', template_variables: '',
+    type: 'markdown', depends_on: [], template_html: null, ...over,
+  });
+
+  it('never deletes a report on the API, even after a rename there', async () => {
+    const api = fakeApi([], [], [report()]);
+    await pull('api', undefined, true);
+    api.reports[0].name = 'Monthly v2';
+    await pull('api', undefined, true);
+    expect(api.calls.filter(c => c.m === 'DELETE')).toHaveLength(0);
+    expect(fs.existsSync(path.join(dir, 'reports', 'Monthly v2', 'meta.json'))).toBe(true);
+    expect(fs.existsSync(path.join(dir, 'reports', 'Monthly'))).toBe(false);
+  });
+});

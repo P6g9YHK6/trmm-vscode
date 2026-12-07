@@ -415,16 +415,6 @@ export async function pullFromApi(
     removeEmptyDirs(snippetsDir);
   }
 
-  const reportManifestOld: Record<string, ReportManifestEntry> = {};
-  if (enableReports !== false) {
-    const oldManifest = loadManifest(syncFolder);
-    for (const [k, v] of Object.entries(oldManifest.files)) {
-      if (v.type === 'report') {
-        reportManifestOld[k] = { id: v.id, folder: v.folder! };
-      }
-    }
-  }
-
   if (enableReports !== false) {
     const reportResult = await pullReportsFromApi(apiUrl, apiKey, syncFolder, outputChannel);
     result.pulled += reportResult.pulled;
@@ -440,12 +430,6 @@ export async function pullFromApi(
     const reportManifestNew = scanReportManifest(syncFolder, apiUrl);
     for (const [relPath, entry] of Object.entries(reportManifestNew)) {
       manifest.files[relPath] = { id: entry.id, type: 'report', folder: entry.folder };
-    }
-    for (const [relPath, entry] of Object.entries(reportManifestOld)) {
-      if (!reportManifestNew[relPath]) {
-        const deleted = await deleteReportFromApi(apiUrl, apiKey, entry.id, outputChannel);
-        if (deleted) result.deleted++;
-      }
     }
   }
 
