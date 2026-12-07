@@ -101,3 +101,16 @@ describe('buildSnippetPath', () => {
     expect(result).toBe(path.join('/base', 'snippets', 'badsnippet.ps1'));
   });
 });
+
+describe('nested categories', () => {
+  it('maps "/" in a category to nested folders', async () => {
+    const { buildScriptPath } = await import('../utils/pathBuilder');
+    expect(buildScriptPath('/s', 'n', 'acme/linux', 'shell')).toBe(path.join('/s', 'scripts', 'acme', 'linux', 'n.sh'));
+  });
+
+  it('never lets a category leave scripts/', async () => {
+    const { buildScriptPath } = await import('../utils/pathBuilder');
+    expect(buildScriptPath('/s', 'n', '..', 'powershell')).toBe(path.join('/s', 'scripts', 'n.ps1'));
+    expect(buildScriptPath('/s', 'n', '../../etc', 'powershell')).toBe(path.join('/s', 'scripts', 'etc', 'n.ps1'));
+  });
+});

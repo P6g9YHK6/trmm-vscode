@@ -379,3 +379,27 @@ describe('API URL changes', () => {
     expect(api.scripts).toHaveLength(1);
   });
 });
+
+describe('nested categories', () => {
+  it('round-trips a nested category without moving files or pushing', async () => {
+    const api = fakeApi([script({ category: 'acme/linux' })]);
+    await pull();
+    expect(fs.existsSync(buildScriptPath(dir, 'A', 'acme/linux', 'powershell'))).toBe(true);
+    expect(fs.existsSync(path.join(dir, 'scripts', 'acme', 'linux', 'A.ps1'))).toBe(true);
+    const r = await push();
+    expect(r.pushed + r.created + r.deleted).toBe(0);
+    expect(api.calls.filter(c => c.m !== 'GET')).toHaveLength(0);
+  });
+
+  it('creates a metadata-less file in a subfolder with a "/" category', async () => {
+    const api = fakeApi([]);
+    await pull();
+    fs.mkdirSync(path.join(dir, 'scripts', 'a', 'b'), { recursive: true });
+    fs.writeFileSync(path.join(dir, 'scripts', 'a', 'b', 'New.ps1'), 'Write-Host new');
+    await push();
+    expect(api.scripts[0].category).toBe('a/b');
+    const r = await pull();
+    expect(r.deleted).toBe(0);
+    expect(fs.existsSync(path.join(dir, 'scripts', 'a', 'b', 'New.ps1'))).toBe(true);
+  });
+});

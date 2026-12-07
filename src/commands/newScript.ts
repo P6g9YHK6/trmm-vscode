@@ -4,7 +4,7 @@ import * as fs from 'fs';
 import { getConfig } from '../utils/config';
 import { buildFileContent, ScriptMetadata } from '../sync/metadata';
 import { sha256 } from '../sync/hash';
-import { getExtension, sanitizeName } from '../utils/pathBuilder';
+import { buildScriptPath, getExtension, sanitizeName } from '../utils/pathBuilder';
 
 export function registerNewScriptCommand(context: vscode.ExtensionContext) {
   context.subscriptions.push(
@@ -39,13 +39,9 @@ export function registerNewScriptCommand(context: vscode.ExtensionContext) {
         prompt: 'Enter a category folder or leave empty',
       });
 
-      const scriptsDir = path.join(config.syncFolder, 'scripts');
       const cat = (category || '').trim();
-      const ext = getExtension(shell.id);
-      const fileName = `${sanitizeName(name)}${ext}`;
-      const filePath = cat
-        ? path.join(scriptsDir, cat, fileName)
-        : path.join(scriptsDir, fileName);
+      const fileName = `${sanitizeName(name)}${getExtension(shell.id)}`;
+      const filePath = buildScriptPath(config.syncFolder, name, cat, shell.id);
 
       if (fs.existsSync(filePath)) {
         vscode.window.showWarningMessage(`File already exists: ${fileName}`);

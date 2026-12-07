@@ -297,7 +297,7 @@ export class ScriptEditorProvider implements vscode.WebviewViewProvider {
         for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
           const fullPath = path.join(dir, entry.name);
           if (entry.isDirectory()) {
-            cats.add(entry.name);
+            cats.add(path.relative(scriptsDir, fullPath).split(path.sep).join('/'));
             walk(fullPath);
           } else if (entry.isFile() && isScriptFile(fullPath)) {
             const content = fs.readFileSync(fullPath, 'utf-8');

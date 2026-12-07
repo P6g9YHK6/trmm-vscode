@@ -46,6 +46,21 @@ export function sanitizeName(name: string | null | undefined): string {
   return name.replace(/[<>:"/\\|?*]/g, '').trim() || 'unnamed';
 }
 
+// "a/b" categories map to nested folders; "." and ".." segments are dropped so a
+// category can never point outside scripts/
+export function categorySegments(category: string | null | undefined): string[] {
+  if (!category) return [];
+  return category
+    .split(/[/\\]/)
+    .map(seg => seg.replace(/[<>:"|?*]/g, '').trim())
+    .filter(seg => seg && seg !== '.' && seg !== '..');
+}
+
+// Inverse of categorySegments for a folder relative to scripts/
+export function categoryFromRelDir(relDir: string): string {
+  return relDir === '.' || relDir === '' ? '' : relDir.split(path.sep).join('/');
+}
+
 export function buildScriptPath(
   syncFolder: string,
   name: string,
@@ -54,11 +69,7 @@ export function buildScriptPath(
 ): string {
   const sanitized = sanitizeName(name);
   const ext = getExtension(shell);
-  const cat = category ? sanitizeName(category) : '';
-  if (cat) {
-    return path.join(syncFolder, 'scripts', cat, `${sanitized}${ext}`);
-  }
-  return path.join(syncFolder, 'scripts', `${sanitized}${ext}`);
+  return path.join(syncFolder, 'scripts', ...categorySegments(category), `${sanitized}${ext}`);
 }
 
 export function buildSnippetPath(

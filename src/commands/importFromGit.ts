@@ -26,7 +26,7 @@ export function extractOrgFromUrl(url: string): string {
 
 export function getRelativeDir(filePath: string, baseDir: string): string {
   const rel = path.relative(baseDir, path.dirname(filePath));
-  return rel === '' || rel === '.' ? '' : rel;
+  return rel === '' || rel === '.' ? '' : rel.split(path.sep).join('/');
 }
 
 export function generateName(parsed: { code: string; metadata: ScriptMetadata } | null, filePath: string): string {

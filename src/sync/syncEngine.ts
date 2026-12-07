@@ -4,7 +4,7 @@ import * as vscode from 'vscode';
 import { TrmmApi, ScriptHeader, ScriptDownload, SnippetHeader } from '../api/trmmApi';
 import { parseMetadata, parseBlockCommentMetadata, buildFileContent, buildSnippetFileContent, ScriptMetadata, computeMetaHash, hasMetadataMarker } from './metadata';
 import { sha256, hashUrl } from './hash';
-import { buildScriptPath, sanitizeName, inferShell, isScriptFile } from '../utils/pathBuilder';
+import { buildScriptPath, sanitizeName, inferShell, isScriptFile, categoryFromRelDir } from '../utils/pathBuilder';
 import { getConfig } from '../utils/config';
 import { Logger, toErrorMessage } from '../logger';
 import { AxiosError } from 'axios';
@@ -765,7 +765,7 @@ export async function pushToApi(
           name,
           description: '',
           shell,
-          category: relDir === '.' ? '' : relDir,
+          category: categoryFromRelDir(relDir),
           script_body: rawContent,
           args: [],
           env_vars: [],
@@ -788,7 +788,7 @@ export async function pushToApi(
             name,
             description: '',
             shell,
-            category: relDir === '.' ? '' : relDir,
+            category: categoryFromRelDir(relDir),
             supported_platforms: [],
             args: [],
             env_vars: [],
