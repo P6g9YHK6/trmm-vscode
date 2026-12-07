@@ -54,4 +54,19 @@ describe('TrmmApi over HTTP', () => {
     await expect(new TrmmApi(srv.url, srv.key).createSnippet({ name: 'Taken', code: 'y' }))
       .rejects.toThrow(/400.*already exists/);
   });
+
+  it('runs Test on Server on the real endpoint and passes the API message through', async () => {
+    const api = new TrmmApi(srv.url, srv.key);
+    const payload = { timeout: 30, args: [], shell: 'shell', run_as_user: false, env_vars: [] };
+    const r = await api.testOnServer({ ...payload, code: '#!/bin/sh\necho hi' });
+    expect(r.stdout).toContain('echo hi');
+    expect(srv.requests.some(q => q.path === '/core/serverscript/test/')).toBe(true);
+    await expect(api.testOnServer({ ...payload, code: 'echo hi' })).rejects.toThrow(/Missing shebang/);
+  });
+
+  it('explains when the server has server scripts turned off', async () => {
+    srv.faults.push({ method: 'POST', path: /^\/core\/serverscript\/test\/$/, status: 404, times: 1 });
+    await expect(new TrmmApi(srv.url, srv.key).testOnServer({ code: '#!/bin/sh', timeout: 30, args: [], shell: 'shell', run_as_user: false, env_vars: [] }))
+      .rejects.toThrow(/Server scripts are not available/);
+  });
 });

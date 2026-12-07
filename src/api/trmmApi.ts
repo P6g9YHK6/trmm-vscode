@@ -1,4 +1,4 @@
-import axios, { AxiosInstance, InternalAxiosRequestConfig } from 'axios';
+import axios, { AxiosError, AxiosInstance, InternalAxiosRequestConfig } from 'axios';
 import { getConfig } from '../utils/config';
 
 export interface Agent {
@@ -269,7 +269,16 @@ export class TrmmApi {
     run_as_user: boolean;
     env_vars: string[];
   }): Promise<TestResult> {
-    const { data } = await this.client.post('/scripts/server/test/', payload);
+    let data;
+    try {
+      ({ data } = await this.client.post('/core/serverscript/test/', payload));
+    } catch (e: unknown) {
+      // The route is only registered when server scripts are allowed (not hosted/demo, not disabled)
+      if (e instanceof AxiosError && e.response?.status === 404) {
+        throw new Error('Server scripts are not available on this TRMM server (TRMM_DISABLE_SERVER_SCRIPTS, hosted or demo instance)');
+      }
+      throw e;
+    }
     return {
       stdout: data.stdout || '',
       stderr: data.stderr || '',

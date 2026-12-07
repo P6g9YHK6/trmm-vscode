@@ -234,7 +234,7 @@ describe('TrmmApi', () => {
       const result = await api.testOnServer({ code: 'echo hi', timeout: 30, args: [], shell: 'shell', run_as_user: false, env_vars: [] });
       expect(result.stdout).toBe('ok');
       expect(result.returncode).toBe(0);
-      expect(mockClient.post).toHaveBeenCalledWith('/scripts/server/test/', expect.any(Object));
+      expect(mockClient.post).toHaveBeenCalledWith('/core/serverscript/test/', expect.any(Object));
     });
   });
 

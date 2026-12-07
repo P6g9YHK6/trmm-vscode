@@ -135,6 +135,10 @@ export async function startFakeTrmm(key = 'test-key'): Promise<FakeTrmmServer> {
         if (method === 'PUT') { Object.assign(state.reports[i], body); return send(200, state.reports[i]); }
         if (method === 'DELETE') { state.reports.splice(i, 1); return send(200, 'deleted'); }
       }
+      if (method === 'POST' && p === '/core/serverscript/test/') {
+        if (!String(body.code).startsWith('#!')) return send(400, 'Missing shebang!');
+        return send(200, { stdout: `server: ${body.code}`, stderr: '', retcode: 0, execution_time: '0.0100' });
+      }
       if (method === 'POST' && (m = p.match(/^\/scripts\/([^/]+)\/test\/$/))) {
         return send(200, { stdout: `ran on ${m[1]}: ${body.code}`, stderr: '', retcode: 0, execution_time: 0.1 });
       }
