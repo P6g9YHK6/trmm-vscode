@@ -1,10 +1,10 @@
 import * as fs from 'fs';
 import * as path from 'path';
-import { execFileSync } from 'child_process';
+import { execFileSync, ExecFileSyncOptions } from 'child_process';
 import { Logger } from '../logger';
 
-function git(args: string[], opts?: { cwd?: string; stdio?: string; encoding?: string }): string {
-  return execFileSync('git', args, opts as any)?.toString() ?? '';
+function git(args: string[], opts?: ExecFileSyncOptions): string {
+  return execFileSync('git', args, opts)?.toString() ?? '';
 }
 
 export function ensureGitRepo(syncFolder: string): void {

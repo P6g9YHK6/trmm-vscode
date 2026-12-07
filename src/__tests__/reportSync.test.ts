@@ -1,4 +1,4 @@
-/* eslint-disable @typescript-eslint/no-explicit-any */
+ 
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import * as fs from 'fs';
 import * as path from 'path';
@@ -249,7 +249,6 @@ describe('pushReportsToApi', () => {
 
     // Local content has changed (different from what's stored in code_hash)
     const localContent = '# Updated';
-    const currentHash = computeReportHash(localContent, '', '');
 
     // API content matches the stored code_hash (not the current content)
     const apiContent = { template_md: '# Original', template_css: '', template_variables: '' };

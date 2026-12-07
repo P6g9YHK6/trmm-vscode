@@ -42,7 +42,7 @@ vi.mock('vscode', () => ({
 }));
 
 import axios from 'axios';
-import { pullFromApi, pushToApi, SyncResult } from '../sync/syncEngine';
+import { pullFromApi, pushToApi } from '../sync/syncEngine';
 import { getTmpDir } from './setup';
 import { hashUrl, sha256 } from '../sync/hash';
 import { buildScriptPath } from '../utils/pathBuilder';
@@ -302,7 +302,7 @@ describe('pushToApi — push counting (Group A)', () => {
 
   // A9: Scripts dir missing — should handle gracefully
   it('A9: missing scripts dir is handled without crash', async () => {
-    const client = makeMockClient();
+    makeMockClient();
     const result = await pushToApi(API_URL, API_KEY, syncFolder, logger, 'ask');
     expect(result).toBeDefined();
     expect(result.errors).toHaveLength(0);
@@ -585,7 +585,7 @@ describe('pullFromApi — pull counting (Group C)', () => {
       .mockResolvedValueOnce({ data: { code: apiCode, filename: 'ConflictScript.ps1' } })
       .mockResolvedValueOnce({ data: [] });
 
-    const result = await pullFromApi(API_URL, API_KEY, syncFolder, logger, 'local');
+    await pullFromApi(API_URL, API_KEY, syncFolder, logger, 'local');
     // local strategy kept local content
     const content = fs.readFileSync(expectedPath, 'utf-8');
     expect(content).toContain(oldCode);

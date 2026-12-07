@@ -1,4 +1,4 @@
-/* eslint-disable @typescript-eslint/no-explicit-any */
+ 
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import * as fs from 'fs';
 import * as path from 'path';
@@ -46,11 +46,10 @@ import axios, { AxiosError } from 'axios';
 import {
   pullFromApi,
   pushToApi,
-  SyncResult,
 } from '../sync/syncEngine';
 import { getTmpDir } from './setup';
 import { hashUrl, sha256 } from '../sync/hash';
-import { buildScriptPath, inferShell } from '../utils/pathBuilder';
+import { buildScriptPath } from '../utils/pathBuilder';
 import { buildFileContent, ScriptMetadata, computeMetaHash, parseMetadata } from '../sync/metadata';
 
 function makeMockClient(overrides: Record<string, any> = {}) {
@@ -527,7 +526,7 @@ describe('pushToApi', () => {
     const client = makeMockClient();
     client.delete.mockResolvedValue({});
 
-    const result = await pushToApi(API_URL, API_KEY, syncFolder, logger, 'ask');
+    await pushToApi(API_URL, API_KEY, syncFolder, logger, 'ask');
 
     expect(client.delete).toHaveBeenCalled();
   });
@@ -562,7 +561,7 @@ describe('pushToApi', () => {
     fs.mkdirSync(path.dirname(filePath), { recursive: true });
     fs.writeFileSync(filePath, buildFileContent(code, existingMeta), 'utf-8');
 
-    const client = makeMockClient();
+    makeMockClient();
     await pushToApi(API_URL, API_KEY, syncFolder, logger, 'ask');
 
     const { window: mockWindow } = await import('vscode');
@@ -574,7 +573,7 @@ describe('pushToApi', () => {
     fs.mkdirSync(syncFolder, { recursive: true });
     fs.writeFileSync(manifestP, 'not valid json{', 'utf-8');
 
-    const client = makeMockClient();
+    makeMockClient();
     await pushToApi(API_URL, API_KEY, syncFolder, logger, 'ask');
 
     const { window: mockWindow } = await import('vscode');
@@ -586,7 +585,7 @@ describe('pushToApi', () => {
     fs.mkdirSync(syncFolder, { recursive: true });
     fs.writeFileSync(manifestP, JSON.stringify({ version: 1, files: {} }), 'utf-8');
 
-    const client = makeMockClient();
+    makeMockClient();
     await pushToApi(API_URL, API_KEY, syncFolder, logger, 'ask');
 
     const { window: mockWindow } = await import('vscode');

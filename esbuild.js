@@ -2,7 +2,7 @@ const esbuild = require('esbuild');
 
 const shared = {
   platform: 'node',
-  target: 'node16',
+  target: 'node20',
   external: ['vscode'],
   minify: true,
   sourcemap: false,

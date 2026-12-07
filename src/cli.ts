@@ -6,7 +6,6 @@ import { ConsoleLogger, toErrorMessage } from './logger';
 import { pullFromApi, pushToApi, ConfirmMutation } from './sync/syncEngine';
 import { extractOrgFromUrl, validateRepoUrl, cloneRepo, resolveImportDir, importRepoContents } from './sync/importRepo';
 
-// eslint-disable-next-line @typescript-eslint/no-var-requires
 const PKG_VERSION: string = require('../package.json').version;
 
 export interface CliOptions {

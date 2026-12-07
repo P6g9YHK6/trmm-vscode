@@ -23,4 +23,11 @@ module.exports = [
       '@typescript-eslint/no-explicit-any': 'warn',
     },
   },
+  {
+    // Test doubles stand in for vscode and axios objects
+    files: ['src/__tests__/**/*.ts'],
+    rules: {
+      '@typescript-eslint/no-explicit-any': 'off',
+    },
+  },
 ];
