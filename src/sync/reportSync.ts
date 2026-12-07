@@ -201,13 +201,15 @@ export async function pullReportsFromApi(
       if (entry.name.startsWith('.')) continue;
       const metaFile = path.join(reportsDir, entry.name, 'meta.json');
       if (!keptFiles.has(metaFile)) {
+        // Only remove folders this API knows about; drafts without an id are kept for push
         const metaRaw = readFile(metaFile);
-        let shouldDelete = true;
+        let shouldDelete = false;
         if (metaRaw) {
           try {
             const meta: ReportMeta = JSON.parse(metaRaw);
-            const otherApis = Object.keys(meta.ids).filter(h => h !== hashUrl(apiUrl));
-            shouldDelete = otherApis.length === 0;
+            const ids = meta.ids || {};
+            const otherApis = Object.keys(ids).filter(h => h !== hashUrl(apiUrl));
+            shouldDelete = ids[hashUrl(apiUrl)] !== undefined && otherApis.length === 0;
           } catch { /* ok */ }
         }
         if (shouldDelete) {

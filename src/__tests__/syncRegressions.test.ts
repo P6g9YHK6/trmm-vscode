@@ -200,3 +200,15 @@ describe('report pull', () => {
     expect(fs.existsSync(path.join(dir, 'reports', 'Monthly'))).toBe(false);
   });
 });
+
+describe('report drafts', () => {
+  it('keeps a local report folder that was never pushed', async () => {
+    fakeApi([], [], []);
+    const rd = path.join(dir, 'reports', 'Draft');
+    fs.mkdirSync(rd, { recursive: true });
+    fs.writeFileSync(path.join(rd, 'meta.json'), JSON.stringify({ name: 'Draft', type: 'markdown', depends_on: [], template_html: null, ids: {}, code_hash: '' }));
+    fs.writeFileSync(path.join(rd, 'template.md'), '# my draft');
+    await pull('api', undefined, true);
+    expect(fs.existsSync(path.join(rd, 'template.md'))).toBe(true);
+  });
+});
