@@ -91,9 +91,8 @@ export async function activate(context: vscode.ExtensionContext) {
   registerStatusBar(context);
 
   context.subscriptions.push(
-    vscode.commands.registerCommand('trmm.openEditor', () => {
-      vscode.commands.executeCommand('workbench.view.extension.trmm');
-    })
+    vscode.commands.registerCommand('trmm.openEditor', () =>
+      vscode.commands.executeCommand('workbench.view.extension.trmm'))
   );
 
   context.subscriptions.push(

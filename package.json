@@ -15,7 +15,7 @@
   },
   "homepage": "https://github.com/P6g9YHK6/trmm-vscode",
   "engines": {
-    "vscode": "^1.85.0",
+    "vscode": "^1.106.0",
     "node": ">=20.0.0"
   },
   "categories": [
@@ -38,7 +38,7 @@
   "main": "./out/extension.js",
   "contributes": {
     "viewsContainers": {
-      "sidePanel": [
+      "secondarySidebar": [
         {
           "id": "trmm",
           "title": "Tactical RMM",
