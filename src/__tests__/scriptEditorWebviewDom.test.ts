@@ -65,4 +65,13 @@ describe('editor panel rendering with hostile values', () => {
     expect(options[0].querySelector('.agent-status')!.textContent).toBe('online');
     expect(options[1].textContent).not.toContain('333333');
   });
+
+  it('renders a few thousand agents quickly', () => {
+    const { doc, send } = render();
+    const agents = Array.from({ length: 3000 }, (_, i) => ({ agent_id: `id-${i}`, hostname: `host-${i % 1000}`, plat: 'windows', status: i % 3 ? 'offline' : 'online', client_name: `C${i % 40}`, site_name: 'S' }));
+    const t0 = Date.now();
+    send({ type: 'agentsUpdate', agents });
+    expect(doc.querySelectorAll('.agent-option')).toHaveLength(3000);
+    expect(Date.now() - t0).toBeLessThan(5000);
+  });
 });

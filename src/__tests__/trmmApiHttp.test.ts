@@ -69,4 +69,12 @@ describe('TrmmApi over HTTP', () => {
     await expect(new TrmmApi(srv.url, srv.key).testOnServer({ code: '#!/bin/sh', timeout: 30, args: [], shell: 'shell', run_as_user: false, env_vars: [] }))
       .rejects.toThrow(/Server scripts are not available/);
   });
+
+  it('handles a large agent list', async () => {
+    for (let i = 0; i < 3000; i++) {
+      srv.agents.push({ agent_id: `id-${i}`, hostname: `host-${i}`, plat: 'windows', status: i % 3 ? 'offline' : 'online', client_name: `C${i % 40}`, site_name: 'S' });
+    }
+    const agents = await new TrmmApi(srv.url, srv.key).fetchAgents();
+    expect(agents).toHaveLength(3000);
+  });
 });
