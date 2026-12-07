@@ -81,4 +81,43 @@ describe('ScriptEditorProvider field updates', () => {
     expect(parsed.metadata.meta_hash).toBe(meta.meta_hash);
     expect(computeMetaHash(parsed.metadata)).not.toBe(parsed.metadata.meta_hash);
   });
+
+  it('keeps every field when several are edited within the debounce window', async () => {
+    h.editor = h.makeEditor('/x/scripts/A.ps1', buildFileContent('Write-Host 1', baseMeta()));
+    const p = new ScriptEditorProvider({} as any, logger);
+    (p as any)._handleFieldUpdate('description', 'new description');
+    (p as any)._handleFieldUpdate('default_timeout', '300');
+    (p as any)._handleFieldUpdate('syntax', '-Force');
+    await vi.runAllTimersAsync();
+    const m = parseMetadata(h.editor.document.getText(), 'powershell')!.metadata;
+    expect(m.description).toBe('new description');
+    expect(m.default_timeout).toBe(300);
+    expect(m.syntax).toBe('-Force');
+  });
+
+  it('applies the edit to the document as it is when the debounce fires', async () => {
+    h.editor = h.makeEditor('/x/scripts/A.ps1', buildFileContent('Write-Host 1', baseMeta()));
+    const p = new ScriptEditorProvider({} as any, logger);
+    (p as any)._handleFieldUpdate('description', 'new');
+    h.editor.setText('# added while waiting\n' + h.editor.document.getText());
+    await vi.runAllTimersAsync();
+    const text = h.editor.document.getText();
+    const parsed = parseMetadata(text, 'powershell')!;
+    expect(parsed.code).toBe('# added while waiting\nWrite-Host 1');
+    expect(parsed.metadata.description).toBe('new');
+    expect(text.match(/TRMM METADATA BEGIN/g)).toHaveLength(1);
+  });
+
+  it('rewrites block-comment metadata instead of adding a second block', async () => {
+    const block = '<#\n===== TRMM SCRIPTS MARKER =====\nname: A\ndescription: old\nshell: powershell\n===== END TRMM SCRIPTS MARKER =====\n#>\nWrite-Host 1\n';
+    h.editor = h.makeEditor('/x/scripts/A.ps1', block);
+    const p = new ScriptEditorProvider({} as any, logger);
+    (p as any)._handleFieldUpdate('description', 'new');
+    await vi.runAllTimersAsync();
+    const text = h.editor.document.getText();
+    expect(text).not.toContain('TRMM SCRIPTS MARKER');
+    const parsed = parseMetadata(text, 'powershell')!;
+    expect(parsed.metadata.description).toBe('new');
+    expect(parsed.code).toBe('Write-Host 1');
+  });
 });

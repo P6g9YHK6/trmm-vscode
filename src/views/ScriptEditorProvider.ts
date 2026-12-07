@@ -24,12 +24,38 @@ interface ParseResult {
 
 import { Logger } from '../logger';
 
+function parseJsonArray(value: string): string[] {
+  try {
+    const v = JSON.parse(value);
+    return Array.isArray(v) ? v.map(String) : [];
+  } catch {
+    return [];
+  }
+}
+
+function applyField(meta: ScriptMetadata, field: string, value: string): void {
+  switch (field) {
+    case 'name': meta.name = value; break;
+    case 'description': meta.description = value; break;
+    case 'shell': meta.shell = value; break;
+    case 'supported_platforms': meta.supported_platforms = parseJsonArray(value); break;
+    case 'category': meta.category = value; break;
+    case 'args': meta.args = parseJsonArray(value); break;
+    case 'env_vars': meta.env_vars = parseJsonArray(value); break;
+    case 'default_timeout': meta.default_timeout = parseInt(value) || 90; break;
+    case 'run_as_user': meta.run_as_user = value === 'true'; break;
+    case 'syntax': meta.syntax = value; break;
+  }
+}
+
 export class ScriptEditorProvider implements vscode.WebviewViewProvider {
   public static readonly viewType = 'trmm-editor';
   private _view?: vscode.WebviewView;
   private _outputChannel: Logger;
   private _testOutputChannel: vscode.OutputChannel;
   private _debounceTimer?: ReturnType<typeof setTimeout>;
+  private _pendingEditor?: vscode.TextEditor;
+  private _pendingFields = new Map<string, string>();
   private _isUpdating = false;
   private _lastValidMetadata: { hasScript: true; metadata: ScriptMetadata & { script_body: string; _hasApiId: boolean; _format: string } } | null = null;
 
@@ -148,7 +174,7 @@ export class ScriptEditorProvider implements vscode.WebviewViewProvider {
         break;
 
       case 'updateField':
-        await this._handleFieldUpdate(message.field as string, message.value as string);
+        this._handleFieldUpdate(message.field as string, message.value as string);
         break;
 
       case 'getAgents':
@@ -173,95 +199,80 @@ export class ScriptEditorProvider implements vscode.WebviewViewProvider {
     }
   }
 
-  private async _handleFieldUpdate(field: string, value: string) {
+  private static readonly _editableFields = new Set([
+    'name', 'description', 'shell', 'supported_platforms', 'category',
+    'args', 'env_vars', 'default_timeout', 'run_as_user', 'syntax',
+  ]);
+
+  private _handleFieldUpdate(field: string, value: string) {
     const editor = vscode.window.activeTextEditor;
     if (!editor) return;
+    if (!isScriptFile(editor.document.uri.fsPath)) return;
+    if (!ScriptEditorProvider._editableFields.has(field)) return;
 
+    // Edits to other files are flushed first so they can't be applied to the wrong document
+    if (this._pendingEditor && this._pendingEditor.document !== editor.document) {
+      void this._flushFieldUpdates();
+    }
+    this._pendingEditor = editor;
+    this._pendingFields.set(field, value);
+
+    clearTimeout(this._debounceTimer);
+    this._debounceTimer = setTimeout(() => { void this._flushFieldUpdates(); }, 300);
+  }
+
+  private async _flushFieldUpdates() {
+    clearTimeout(this._debounceTimer);
+    const editor = this._pendingEditor;
+    const fields = new Map(this._pendingFields);
+    this._pendingEditor = undefined;
+    this._pendingFields.clear();
+    if (!editor || fields.size === 0) return;
+
+    // Parse the document as it is now, not as it was when the first field changed
     const filePath = editor.document.uri.fsPath;
-    if (!isScriptFile(filePath)) return;
-
     const content = editor.document.getText();
     const shell = inferShell(filePath);
     const parsed = this._tryParseAll(content, shell, filePath);
     if (!parsed) return;
 
-    const keyMap: Record<string, string> = {
-      'name': 'name',
-      'description': 'description',
-      'shell': 'shell',
-      'supported_platforms': 'supported_platforms',
-      'category': 'category',
-      'args': 'args',
-      'env_vars': 'env_vars',
-      'default_timeout': 'default_timeout',
-      'run_as_user': 'run_as_user',
-      'syntax': 'syntax',
-    };
-
-    const metaKey = keyMap[field];
-    if (!metaKey) return;
-
     const updateMeta = { ...parsed.metadata };
-
-    switch (field) {
-      case 'name':
-        updateMeta.name = value; break;
-      case 'description':
-        updateMeta.description = value; break;
-      case 'shell':
-        updateMeta.shell = value; break;
-      case 'supported_platforms':
-        try { updateMeta.supported_platforms = JSON.parse(value); } catch { updateMeta.supported_platforms = []; }
-        break;
-      case 'category':
-        updateMeta.category = value; break;
-      case 'args':
-        try { updateMeta.args = JSON.parse(value); } catch { updateMeta.args = []; }
-        break;
-      case 'env_vars':
-        try { updateMeta.env_vars = JSON.parse(value); } catch { updateMeta.env_vars = []; }
-        break;
-      case 'default_timeout':
-        updateMeta.default_timeout = parseInt(value) || 90; break;
-      case 'run_as_user':
-        updateMeta.run_as_user = value === 'true'; break;
-      case 'syntax':
-        updateMeta.syntax = value; break;
+    for (const [field, value] of fields) {
+      applyField(updateMeta, field, value);
     }
 
-    const oldCategory = parsed.metadata.category;
+    await this._applyMetadataUpdate(editor, content, shell, updateMeta, parsed);
 
-    clearTimeout(this._debounceTimer);
-    this._debounceTimer = setTimeout(async () => {
-      await this._applyMetadataUpdate(editor, content, shell, updateMeta);
-
-      if (field === 'category' && value !== oldCategory) {
-        await this._moveScriptFile(editor, filePath, shell, updateMeta);
-      }
-    }, 300);
+    if (fields.has('category') && updateMeta.category !== parsed.metadata.category) {
+      await this._moveScriptFile(editor, filePath, shell, updateMeta);
+    }
   }
 
-  private async _applyMetadataUpdate(editor: vscode.TextEditor, content: string, shell: string, meta: ScriptMetadata) {
-    const range = findMetadataBlockRange(content, shell);
-    if (!range) {
-      const newContent = buildFileContent(content, meta);
-      await editor.edit(editBuilder => {
-        const full = new vscode.Range(0, 0, editor.document.lineCount, 0);
-        editBuilder.replace(full, newContent.endsWith('\n') ? newContent : newContent + '\n');
-      });
-      return;
-    }
-
-    const newBlock = buildMetadataBlock(meta);
-    const endLineLen = editor.document.lineAt(range.endLine).text.length;
+  private async _applyMetadataUpdate(editor: vscode.TextEditor, content: string, shell: string, meta: ScriptMetadata, parsed: ParseResult) {
+    const range = parsed.format === 'line' ? findMetadataBlockRange(content, shell) : null;
     this._isUpdating = true;
-    await editor.edit(editBuilder => {
-      editBuilder.replace(
-        new vscode.Range(range.beginLine, 0, range.endLine, endLineLen),
-        newBlock,
-      );
-    });
-    this._isUpdating = false;
+    try {
+      if (!range) {
+        // Block-comment metadata is rewritten as a line block; adding a second block would be ignored
+        const newContent = buildFileContent(parsed.code, meta);
+        await editor.edit(editBuilder => {
+          const full = new vscode.Range(0, 0, editor.document.lineCount, 0);
+          editBuilder.replace(full, newContent);
+        });
+        return;
+      }
+
+      const newBlock = buildMetadataBlock(meta);
+      const endLineLen = editor.document.lineAt(range.endLine).text.length;
+      await editor.edit(editBuilder => {
+        editBuilder.replace(
+          new vscode.Range(range.beginLine, 0, range.endLine, endLineLen),
+          newBlock,
+        );
+      });
+    } finally {
+      this._isUpdating = false;
+    }
   }
 
   private async _fetchAgents(config: TrmmConfig) {
