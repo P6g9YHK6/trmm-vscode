@@ -10,14 +10,12 @@ import { registerNewScriptCommand } from './commands/newScript';
 import { registerEditMetadataCommand } from './commands/editMetadata';
 import { registerOpenSyncFolderCommand } from './commands/openSyncFolder';
 import { registerImportFromGitCommand } from './commands/importFromGit';
-import { parseMetadata, buildFileContent, computeMetaHash } from './sync/metadata';
-import { sha256, hashUrl } from './sync/hash';
-import { inferShell, isScriptFile } from './utils/pathBuilder';
+import { isScriptFile } from './utils/pathBuilder';
+import { pushSingleFile, isInsideFolder } from './sync/syncEngine';
 import { TrmmApi } from './api/trmmApi';
 import { ScriptEditorProvider } from './views/ScriptEditorProvider';
 import { SnippetLinkProvider } from './providers/snippetLinkProvider';
 import { Logger, LogChannel, toErrorMessage } from './logger';
-import * as fs from 'fs';
 
 let outputChannel: Logger;
 
@@ -219,44 +217,14 @@ function registerAutoSave(context: vscode.ExtensionContext) {
   context.subscriptions.push(
     vscode.workspace.onDidSaveTextDocument(async (doc) => {
       const config = getConfig();
-      if (!config.autoPush) return;
+      if (!config.autoPush || !config.enablePush) return;
       if (!config.apiUrl || !config.apiKey || !config.syncFolder) return;
 
       const filePath = doc.uri.fsPath;
-      if (!filePath.startsWith(config.syncFolder)) return;
-
+      if (!isInsideFolder(path.join(config.syncFolder, 'scripts'), filePath)) return;
       if (!isScriptFile(filePath)) return;
 
       const relPath = path.relative(config.syncFolder, filePath);
-      const content = doc.getText();
-      const shell = inferShell(filePath);
-      const parsed = parseMetadata(content, shell);
-
-      if (!parsed) return;
-
-      const currentHash = sha256(parsed.code);
-      const existingId = parsed.metadata.ids[hashUrl(config.apiUrl)];
-
-      if (existingId === undefined) return;
-      const currentMetaHash = computeMetaHash(parsed.metadata);
-      if (currentHash === parsed.metadata.code_hash && currentMetaHash === (parsed.metadata.meta_hash || '')) return;
-
-      const payload = {
-        name: parsed.metadata.name,
-        description: parsed.metadata.description,
-        shell: parsed.metadata.shell,
-        category: parsed.metadata.category,
-        script_body: config.stripMetadata !== false ? parsed.code : content,
-        args: parsed.metadata.args,
-        env_vars: parsed.metadata.env_vars,
-        default_timeout: parsed.metadata.default_timeout,
-        run_as_user: parsed.metadata.run_as_user,
-        syntax: parsed.metadata.syntax,
-        favorite: parsed.metadata.favorite,
-        hidden: parsed.metadata.hidden,
-        supported_platforms: parsed.metadata.supported_platforms,
-      };
-
       if (config.paranoidMode === 1) {
         const ok = await vscode.window.showWarningMessage(
           `Paranoid Mode: auto-push update of ${relPath} to API?`,
@@ -269,15 +237,12 @@ function registerAutoSave(context: vscode.ExtensionContext) {
         }
       }
 
-      try {
-        const api = new TrmmApi(config.apiUrl, config.apiKey);
-        await api.updateScript(existingId, payload);
-        parsed.metadata.code_hash = currentHash;
-        parsed.metadata.meta_hash = currentMetaHash;
-        fs.writeFileSync(filePath, buildFileContent(parsed.code, parsed.metadata), 'utf-8');
-        outputChannel.appendLine(`pushed ${relPath}`);
-      } catch (e: unknown) {
-        outputChannel.appendLine(`push failed ${relPath}: ${toErrorMessage(e)}`);
+      const result = await pushSingleFile(config.apiUrl, config.apiKey, config.syncFolder, filePath, outputChannel, {
+        stripMetadata: config.stripMetadata !== false,
+        staleStrategy: config.staleStrategy,
+      });
+      if (result.status === 'stale' || result.status === 'error') {
+        vscode.window.showWarningMessage(`TRMM auto-push: ${result.message}`);
       }
     })
   );

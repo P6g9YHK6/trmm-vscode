@@ -480,6 +480,96 @@ export async function pullFromApi(
   return result;
 }
 
+export function isInsideFolder(folder: string, filePath: string): boolean {
+  const rel = path.relative(folder, filePath);
+  return !!rel && !rel.startsWith('..') && !path.isAbsolute(rel);
+}
+
+export type SingleFileStatus = 'pushed' | 'unchanged' | 'stale' | 'no-metadata' | 'no-id' | 'outside' | 'error';
+
+const singleFileQueue = new Map<string, Promise<unknown>>();
+
+// Pushes one script file (Push Current File and auto-push on save). Runs one push at a
+// time per file and applies the same staleness rules as a full push.
+export function pushSingleFile(
+  apiUrl: string,
+  apiKey: string,
+  syncFolder: string,
+  filePath: string,
+  outputChannel: Logger,
+  options: { stripMetadata: boolean; staleStrategy: 'skip' | 'overwrite' },
+): Promise<{ status: SingleFileStatus; message: string }> {
+  const previous = singleFileQueue.get(filePath) ?? Promise.resolve();
+  const run = previous.catch(() => undefined).then(() =>
+    pushSingleFileNow(apiUrl, apiKey, syncFolder, filePath, outputChannel, options));
+  singleFileQueue.set(filePath, run);
+  void run.finally(() => {
+    if (singleFileQueue.get(filePath) === run) singleFileQueue.delete(filePath);
+  }).catch(() => undefined);
+  return run;
+}
+
+async function pushSingleFileNow(
+  apiUrl: string,
+  apiKey: string,
+  syncFolder: string,
+  filePath: string,
+  outputChannel: Logger,
+  options: { stripMetadata: boolean; staleStrategy: 'skip' | 'overwrite' },
+): Promise<{ status: SingleFileStatus; message: string }> {
+  const relPath = path.relative(syncFolder, filePath);
+  if (!isInsideFolder(path.join(syncFolder, 'scripts'), filePath)) {
+    return { status: 'outside', message: `${filePath} is not inside ${path.join(syncFolder, 'scripts')}` };
+  }
+  const content = readFile(filePath);
+  const parsed = content ? tryParseMetadata(content, inferShell(filePath)) : null;
+  if (!content || !parsed) return { status: 'no-metadata', message: 'No TRMM metadata found in this file. Use "TRMM: Push All" to create it on the API.' };
+
+  const existingId = parsed.metadata.ids[hashUrl(apiUrl)];
+  if (existingId === undefined) return { status: 'no-id', message: 'No API ID for this instance. Use "TRMM: Push All" to create it.' };
+
+  const currentHash = sha256(parsed.code);
+  const currentMetaHash = computeMetaHash(parsed.metadata);
+  if (currentHash === parsed.metadata.code_hash && currentMetaHash === (parsed.metadata.meta_hash || '')) {
+    return { status: 'unchanged', message: `${relPath} has no changes to push` };
+  }
+
+  try {
+    const api = new TrmmApi(apiUrl, apiKey);
+    const current = await api.downloadScript(existingId);
+    if (sha256(normalizeApiCode(current.code, parsed.metadata.shell)) !== parsed.metadata.code_hash
+        && options.staleStrategy === 'skip') {
+      outputChannel.appendLine(`  ⏭️ Skipped (stale): ${relPath}`);
+      return { status: 'stale', message: `${relPath} changed on the API since the last pull. Pull first.` };
+    }
+
+    await api.updateScript(existingId, {
+      name: parsed.metadata.name,
+      description: parsed.metadata.description,
+      shell: parsed.metadata.shell,
+      category: parsed.metadata.category,
+      script_body: options.stripMetadata ? parsed.code : content,
+      args: parsed.metadata.args,
+      env_vars: parsed.metadata.env_vars,
+      default_timeout: parsed.metadata.default_timeout,
+      run_as_user: parsed.metadata.run_as_user,
+      syntax: parsed.metadata.syntax,
+      favorite: parsed.metadata.favorite,
+      hidden: parsed.metadata.hidden,
+      supported_platforms: parsed.metadata.supported_platforms,
+    });
+    parsed.metadata.code_hash = currentHash;
+    parsed.metadata.meta_hash = currentMetaHash;
+    writeFile(filePath, buildFileContent(parsed.code, parsed.metadata));
+    outputChannel.appendLine(`  ✅ Pushed: ${relPath}`);
+    return { status: 'pushed', message: `Pushed ${relPath}` };
+  } catch (e: unknown) {
+    const msg = toErrorMessage(e);
+    outputChannel.appendLine(`  ❌ ${relPath}: ${msg}`);
+    return { status: 'error', message: msg };
+  }
+}
+
 export async function pushToApi(
   apiUrl: string,
   apiKey: string,

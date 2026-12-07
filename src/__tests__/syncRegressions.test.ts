@@ -13,7 +13,7 @@ vi.mock('vscode', () => ({
 }));
 
 import axios from 'axios';
-import { pullFromApi, pushToApi } from '../sync/syncEngine';
+import { pullFromApi, pushToApi, pushSingleFile } from '../sync/syncEngine';
 import { buildScriptPath } from '../utils/pathBuilder';
 
 const API = 'https://rmm.example.com';
@@ -446,5 +446,55 @@ describe('snippet push', () => {
     const r = await push();
     expect(r.deleted).toBe(1);
     expect(api.calls.some(c => c.m === 'DELETE' && c.url === '/scripts/snippets/5/')).toBe(true);
+  });
+});
+
+describe('single file push', () => {
+  const opts = { stripMetadata: true, staleStrategy: 'skip' as const };
+
+  it('refuses to overwrite a script that changed on the API', async () => {
+    const api = fakeApi([script()]);
+    await pull();
+    edit(fileA(), 'Write-Host 1', 'Write-Host mine');
+    api.scripts[0].body = 'Write-Host theirs';
+    const r = await pushSingleFile(API, 'k', dir, fileA(), log, opts);
+    expect(r.status).toBe('stale');
+    expect(api.scripts[0].body).toBe('Write-Host theirs');
+  });
+
+  it('pushes a metadata change and records meta_hash so it is not pushed twice', async () => {
+    const api = fakeApi([script({ description: 'old' })]);
+    await pull();
+    edit(fileA(), 'description: old', 'description: new');
+    expect((await pushSingleFile(API, 'k', dir, fileA(), log, opts)).status).toBe('pushed');
+    expect(api.scripts[0].description).toBe('new');
+    expect((await pushSingleFile(API, 'k', dir, fileA(), log, opts)).status).toBe('unchanged');
+    expect((await push()).pushed).toBe(0);
+  });
+
+  it('ignores files outside the sync folder that only share its prefix', async () => {
+    fakeApi([script()]);
+    await pull();
+    const sibling = dir + '2';
+    fs.mkdirSync(path.join(sibling, 'scripts'), { recursive: true });
+    const f = path.join(sibling, 'scripts', 'A.ps1');
+    fs.copyFileSync(fileA(), f);
+    try {
+      expect((await pushSingleFile(API, 'k', dir, f, log, opts)).status).toBe('outside');
+    } finally {
+      fs.rmSync(sibling, { recursive: true, force: true });
+    }
+  });
+
+  it('runs concurrent pushes of the same file one after the other', async () => {
+    const api = fakeApi([script()]);
+    await pull();
+    edit(fileA(), 'Write-Host 1', 'Write-Host 2');
+    const [a, b] = await Promise.all([
+      pushSingleFile(API, 'k', dir, fileA(), log, opts),
+      pushSingleFile(API, 'k', dir, fileA(), log, opts),
+    ]);
+    expect([a.status, b.status].sort()).toEqual(['pushed', 'unchanged']);
+    expect(api.calls.filter(c => c.m === 'PUT')).toHaveLength(1);
   });
 });
