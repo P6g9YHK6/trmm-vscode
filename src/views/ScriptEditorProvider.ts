@@ -350,6 +350,11 @@ export class ScriptEditorProvider implements vscode.WebviewViewProvider {
   private async _handleTestOnAgent(agentId: string) {
     const editor = vscode.window.activeTextEditor;
     if (!editor) return;
+    // Only run on an agent the panel was actually offered
+    if (!agentsCache.some(a => String(a.agent_id) === String(agentId))) {
+      this._log(`Refusing test on unknown agent: ${agentId}`);
+      return;
+    }
 
     const filePath = editor.document.uri.fsPath;
     const content = editor.document.getText();

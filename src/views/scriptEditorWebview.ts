@@ -382,8 +382,8 @@ input[type="checkbox"] { accent-color: var(--focus-border); cursor: pointer; }
     const dd = el('platforms-dropdown');
     dd.innerHTML = platformOptions.map(p => \`
       <label class="multi-select-option">
-        <input type="checkbox" value="\${p}" \${selectedPlatforms.includes(p) ? 'checked' : ''}>
-        \${p}
+        <input type="checkbox" value="\${escapeHtml(p)}" \${selectedPlatforms.includes(p) ? 'checked' : ''}>
+        \${escapeHtml(p)}
       </label>
     \`).join('');
     dd.querySelectorAll('input[type="checkbox"]').forEach(cb => {
@@ -408,7 +408,7 @@ input[type="checkbox"] { accent-color: var(--focus-border); cursor: pointer; }
     selectedPlatforms.forEach(p => {
       const chip = document.createElement('span');
       chip.className = 'multi-chip';
-      chip.innerHTML = \`\${p} <span class="multi-chip-remove" data-value="\${p}">&times;</span>\`;
+      chip.innerHTML = \`\${escapeHtml(p)} <span class="multi-chip-remove" data-value="\${escapeHtml(p)}">&times;</span>\`;
       chip.querySelector('.multi-chip-remove').addEventListener('click', function(e) {
         e.stopPropagation();
         selectedPlatforms = selectedPlatforms.filter(x => x !== this.dataset.value);
@@ -478,9 +478,9 @@ input[type="checkbox"] { accent-color: var(--focus-border); cursor: pointer; }
       list = [{ _new: false, name: 'No categories found' }];
     }
     dd.innerHTML = list.map(item => {
-      if (item._new) return \`<div class="multi-select-option" data-value="\${item.name}">+ Add "\${item.name}"</div>\`;
-      if (item._new === false) return \`<div class="multi-select-option" style="opacity:0.5;cursor:default">\${item.name}</div>\`;
-      return \`<div class="multi-select-option" data-value="\${item}">\${item}</div>\`;
+      if (item._new) return \`<div class="multi-select-option" data-value="\${escapeHtml(item.name)}">+ Add "\${escapeHtml(item.name)}"</div>\`;
+      if (item._new === false) return \`<div class="multi-select-option" style="opacity:0.5;cursor:default">\${escapeHtml(item.name)}</div>\`;
+      return \`<div class="multi-select-option" data-value="\${escapeHtml(item)}">\${escapeHtml(item)}</div>\`;
     }).join('');
     dd.querySelectorAll('.multi-select-option[data-value]').forEach(opt => {
       opt.addEventListener('mousedown', function(e) {
@@ -496,7 +496,7 @@ input[type="checkbox"] { accent-color: var(--focus-border); cursor: pointer; }
 
   // --- Sortable list (args, env vars) ---
   function escapeHtml(str) {
-    return String(str).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+    return String(str).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;').replace(/'/g, '&#39;');
   }
 
   function initSortableList(containerId) {
@@ -668,13 +668,13 @@ input[type="checkbox"] { accent-color: var(--focus-border); cursor: pointer; }
     let html = '';
     const clientKeys = Object.keys(clients).sort();
     clientKeys.forEach((c, ci) => {
-      html += \`<div class="agent-group-header client">\${c}</div>\`;
+      html += \`<div class="agent-group-header client">\${escapeHtml(c)}</div>\`;
       const siteKeys = Object.keys(clients[c]).sort();
       siteKeys.forEach(s => {
-        html += \`<div class="agent-group-header site">\${s}</div>\`;
+        html += \`<div class="agent-group-header site">\${escapeHtml(s)}</div>\`;
         clients[c][s].forEach(a => {
-          html += \`<div class="agent-option \${String(a.agent_id) === selectedAgentId ? 'selected' : ''}" data-id="\${a.agent_id}">
-            \${a.hostname}<span class="agent-plat">\${a.plat || ''}</span>
+          html += \`<div class="agent-option \${String(a.agent_id) === selectedAgentId ? 'selected' : ''}" data-id="\${escapeHtml(a.agent_id)}">
+            \${escapeHtml(a.hostname)}<span class="agent-plat">\${escapeHtml(a.plat || '')}</span>
           </div>\`;
         });
       });

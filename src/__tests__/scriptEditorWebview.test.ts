@@ -36,3 +36,19 @@ describe('getWebviewHtml', () => {
     expect(html).toContain("el('no-config').style.display = 'flex'");
   });
 });
+
+describe('webview escaping', () => {
+  it('escapes every interpolated value written through innerHTML', async () => {
+    const { getWebviewHtml } = await import('../views/scriptEditorWebview');
+    const html = getWebviewHtml(true);
+    const assignments = html.split('innerHTML =').slice(1).map(part => part.split(/;\s*\n/)[0]);
+    const htmlBuilds = html.split('html +=').slice(1).map(part => part.split(/;\s*\n/)[0]);
+    for (const chunk of [...assignments, ...htmlBuilds]) {
+      const values = [...chunk.matchAll(/\$\{([^}]*)\}/g)].map(m => m[1].trim());
+      for (const v of values) {
+        const safe = v.startsWith('escapeHtml(') || v === 'i' || v === 'html' || v.includes("? 'checked'") || v.includes("? 'selected'");
+        expect(safe, `unescaped value in innerHTML: \${${v}}`).toBe(true);
+      }
+    }
+  });
+});
