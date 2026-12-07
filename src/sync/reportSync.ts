@@ -133,6 +133,7 @@ export async function pullReportsFromApi(
   apiKey: string,
   syncFolder: string,
   outputChannel: Logger,
+  resolveConflict?: (folder: string, localContent: string, apiContent: string) => Promise<'local' | 'api'>,
 ): Promise<{ pulled: number; created: number; deleted: number; skipped: number; errors: string[] }> {
   const result = { pulled: 0, created: 0, deleted: 0, skipped: 0, errors: [] as string[] };
   const api = new TrmmApi(apiUrl, apiKey);
@@ -169,19 +170,6 @@ export async function pullReportsFromApi(
       const currentHash = computeReportHash(content.template_md, content.template_css, content.template_variables);
       const existingMeta = readFile(metaFile);
 
-      if (existingMeta !== null) {
-        try {
-          const existing: ReportMeta = JSON.parse(existingMeta);
-          if (existing.code_hash === currentHash) {
-            existing.ids[hashUrl(apiUrl)] = r.id;
-            if (!existing.meta_hash) existing.meta_hash = computeReportMetaHash(existing);
-            writeFile(metaFile, JSON.stringify(existing, null, 2));
-            result.skipped++;
-            continue;
-          }
-        } catch { /* parse error, rewrite */ }
-      }
-
       const meta: ReportMeta = {
         name: r.name,
         type: r.type,
@@ -191,6 +179,36 @@ export async function pullReportsFromApi(
         code_hash: currentHash,
       };
       meta.meta_hash = computeReportMetaHash(meta);
+
+      const local = existingMeta !== null ? readReportFiles(reportFolder) : null;
+      if (local) {
+        const stored = local.meta;
+        const localHash = computeReportHash(local.content.template_md, local.content.template_css, local.content.template_variables);
+        const localMetaHash = computeReportMetaHash(stored);
+        const baseMetaHash = stored.meta_hash || localMetaHash;
+        const apiChanged = currentHash !== stored.code_hash || meta.meta_hash !== baseMetaHash;
+        const localChanged = localHash !== stored.code_hash || localMetaHash !== baseMetaHash;
+
+        if (!apiChanged || (localHash === currentHash && localMetaHash === meta.meta_hash)) {
+          stored.ids = { ...stored.ids, [hashUrl(apiUrl)]: r.id };
+          stored.code_hash = localHash === currentHash ? currentHash : stored.code_hash;
+          if (!stored.meta_hash) stored.meta_hash = localMetaHash;
+          writeFile(metaFile, JSON.stringify(stored, null, 2));
+          result.skipped++;
+          continue;
+        }
+        if (localChanged) {
+          const choice = resolveConflict
+            ? await resolveConflict(reportFolder, local.content.template_md, content.template_md)
+            : 'api';
+          if (choice !== 'api') {
+            outputChannel.appendLine(`  ⏭️ Kept local: reports/${path.basename(reportFolder)}`);
+            result.skipped++;
+            continue;
+          }
+        }
+        meta.ids = { ...stored.ids, [hashUrl(apiUrl)]: r.id };
+      }
 
       writeReportFiles(reportFolder, meta, content);
       outputChannel.appendLine(`  📄 ${r.name} (${r.type})`);

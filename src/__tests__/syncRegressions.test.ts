@@ -281,3 +281,38 @@ describe('report metadata push', () => {
     expect(api.reports[0].name).toBe('Monthly Summary');
   });
 });
+
+describe('report pull conflicts', () => {
+  const report = () => ({
+    id: 7, name: 'Monthly', template_md: 'md', template_css: '', template_variables: '',
+    type: 'markdown', depends_on: [], template_html: null,
+  });
+  const tpl = () => path.join(dir, 'reports', 'Monthly', 'template.md');
+
+  it('asks before overwriting a report changed on both sides', async () => {
+    const api = fakeApi([], [], [report()]);
+    await pull('api', undefined, true);
+    fs.writeFileSync(tpl(), 'mine');
+    api.reports[0].template_md = 'theirs';
+    const onConflict = vi.fn().mockResolvedValue('local');
+    await pull('ask', onConflict, true);
+    expect(onConflict).toHaveBeenCalledTimes(1);
+    expect(fs.readFileSync(tpl(), 'utf8')).toBe('mine');
+  });
+
+  it('keeps a local-only report edit and applies an API-only one', async () => {
+    const api = fakeApi([], [], [report()]);
+    await pull('api', undefined, true);
+    fs.writeFileSync(tpl(), 'mine');
+    const onConflict = vi.fn();
+    await pull('ask', onConflict, true);
+    expect(fs.readFileSync(tpl(), 'utf8')).toBe('mine');
+    fs.writeFileSync(tpl(), 'md');
+    api.reports[0].template_md = 'theirs';
+    api.reports[0].depends_on = ['x'];
+    await pull('ask', onConflict, true);
+    expect(onConflict).not.toHaveBeenCalled();
+    expect(fs.readFileSync(tpl(), 'utf8')).toBe('theirs');
+    expect(JSON.parse(fs.readFileSync(path.join(dir, 'reports', 'Monthly', 'meta.json'), 'utf8')).depends_on).toEqual(['x']);
+  });
+});

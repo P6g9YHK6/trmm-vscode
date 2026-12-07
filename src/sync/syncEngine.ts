@@ -416,7 +416,14 @@ export async function pullFromApi(
   }
 
   if (enableReports !== false) {
-    const reportResult = await pullReportsFromApi(apiUrl, apiKey, syncFolder, outputChannel);
+    const reportResult = await pullReportsFromApi(apiUrl, apiKey, syncFolder, outputChannel,
+      async (folder, localContent, apiContent) => {
+        const action = await resolveConflict(folder, 'pull', strategy, onConflict, localContent, apiContent);
+        if (action === 'api-all' || action === 'local-all') {
+          strategy = action === 'api-all' ? 'api' : 'local';
+        }
+        return action === 'api' || action === 'api-all' ? 'api' : 'local';
+      });
     result.pulled += reportResult.pulled;
     result.created += reportResult.created;
     result.deleted += reportResult.deleted;
