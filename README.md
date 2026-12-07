@@ -56,10 +56,11 @@ Quick links: [Changelog](./CHANGELOG.md) · [Issues](https://github.com/P6g9YHK6
 | `TRMM: Debug Auth` | Show API URL/key status and test the connection |
 | `TRMM: Setup Wizard` | Guided setup for API URL, key, sync folder, and preferences |
 | `TRMM: Open Script Editor` | Open the side panel for editing script metadata |
+| `TRMM: Reset Settings` | Reset all TRMM settings and remove the stored API key |
 
-## SCM Integration
+## Git Integration
 
-The extension registers a custom source control provider that shows added, modified, and deleted scripts/snippets. The standard git publish branch dropdown also includes a **Push to TRMM** option when a repo has no remotes configured.
+The sync folder is a regular git repo and every pull and push is committed. The standard git publish branch dropdown also includes a **Push to TRMM** option when a repo has no remotes configured.
 
 ## Settings
 
