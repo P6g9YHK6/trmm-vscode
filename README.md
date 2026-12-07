@@ -20,7 +20,7 @@ Quick links: [Changelog](./CHANGELOG.md) · [Issues](https://github.com/P6g9YHK6
 - **Pull** — download scripts, snippets, and reports from API to local folder
 - **Push** — upload local changes; new files create on API
 - **Test** — run scripts on agents, see stdout/stderr in panel
-- **Side Panel** — edit metadata fields, test scripts from activity bar
+- **Side Panel**: edit metadata fields and test scripts from the secondary side bar (needs VS Code 1.106 or newer)
 - **CLI** — `trmm-sync` for cron/CI/CD and headless use (supports env vars)
 - **Setup Wizard** — guided first-run configuration, re-runnable from command palette
 - **Multi-Instance** — track script IDs across TRMM instances with hash-based IDs
@@ -61,6 +61,8 @@ Quick links: [Changelog](./CHANGELOG.md) · [Issues](https://github.com/P6g9YHK6
 ## Git Integration
 
 The sync folder is a regular git repo and every pull and push is committed. The standard git publish branch dropdown also includes a **Push to TRMM** option when a repo has no remotes configured.
+
+With `trmm.enableGitHistory` on, the history is also stored on the server as a hidden script so other machines can fast-forward to it. Histories larger than 5 MB are not uploaded, since large script bodies can exhaust the memory of a small TRMM server.
 
 ## Settings
 
