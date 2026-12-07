@@ -81,35 +81,48 @@ describe('commitSyncChanges', () => {
     expect(logger.verbose).toHaveBeenCalledWith('  No changes to commit');
   });
 
+  // Answers git calls by subcommand, so the tests don't depend on call order
+  function fakeGit(over: Record<string, (args: string[]) => string> = {}) {
+    vi.mocked(execFileSync).mockImplementation(((_cmd: string, args: string[]) => {
+      const sub = args.find(a => !a.startsWith('-') && !a.includes('=')) ?? '';
+      if (over[sub]) return Buffer.from(over[sub](args));
+      if (sub === 'diff') return Buffer.from('M\tscripts/test.ps1');
+      return Buffer.from('');
+    }) as any);
+  }
+
   it('commits changes when files are staged', () => {
-    vi.mocked(execFileSync)
-      .mockReturnValueOnce(Buffer.from(''))  // 1. git init
-      .mockReturnValueOnce(Buffer.from(''))  // 2. git add .gitignore
-      .mockReturnValueOnce(Buffer.from(''))  // 3. git commit -m "initial sync folder"
-      .mockReturnValueOnce(Buffer.from(''))  // 4. git add scripts/ snippets/ reports/
-      .mockReturnValueOnce(Buffer.from('M\tscripts/test.ps1'))  // 5. git diff --cached
-      .mockReturnValueOnce(Buffer.from(''));  // 6. git commit
-
+    fakeGit();
     commitSyncChanges(syncFolder, 'pull', logger);
-
-    expect(logger.appendLine).toHaveBeenCalledWith(
-      expect.stringContaining('Git committed')
-    );
+    expect(logger.appendLine).toHaveBeenCalledWith(expect.stringContaining('Git committed'));
   });
 
   it('logs on commit failure', () => {
-    vi.mocked(execFileSync)
-      .mockReturnValueOnce(Buffer.from(''))  // 1. git init
-      .mockReturnValueOnce(Buffer.from(''))  // 2. git add .gitignore
-      .mockReturnValueOnce(Buffer.from(''))  // 3. git commit -m "initial sync folder"
-      .mockReturnValueOnce(Buffer.from(''))  // 4. git add scripts/ snippets/ reports/
-      .mockReturnValueOnce(Buffer.from('M\tfile'))  // 5. git diff --cached
-      .mockImplementationOnce(() => { throw new Error('commit error'); });  // 6. git commit fails
-
+    fakeGit({ commit: () => { throw new Error('commit error'); } });
     commitSyncChanges(syncFolder, 'push', logger);
+    expect(logger.appendLine).toHaveBeenCalledWith(expect.stringContaining('Git commit failed'));
+  });
 
-    expect(logger.appendLine).toHaveBeenCalledWith(
-      expect.stringContaining('Git commit failed')
-    );
+  it('carries on without history when git is not installed', () => {
+    vi.mocked(execFileSync).mockImplementation(() => {
+      throw Object.assign(new Error('spawnSync git ENOENT'), { code: 'ENOENT' });
+    });
+    expect(() => commitSyncChanges(syncFolder, 'pull', logger)).not.toThrow();
+    expect(logger.appendLine).toHaveBeenCalledWith(expect.stringContaining('git is not installed'));
+  });
+
+  it('falls back to a TRMM Sync identity when git has none', () => {
+    fakeGit({ config: () => { throw new Error('exit 1'); } });
+    commitSyncChanges(syncFolder, 'pull', logger);
+    const commits = vi.mocked(execFileSync).mock.calls.filter(c => (c[1] as string[]).includes('commit'));
+    expect(commits.length).toBeGreaterThan(0);
+    for (const c of commits) expect(c[1]).toEqual(expect.arrayContaining(['-c', 'user.name=TRMM Sync']));
+  });
+
+  it('keeps the configured identity when there is one', () => {
+    fakeGit({ config: () => 'me@example.com' });
+    commitSyncChanges(syncFolder, 'pull', logger);
+    const commits = vi.mocked(execFileSync).mock.calls.filter(c => (c[1] as string[]).includes('commit'));
+    for (const c of commits) expect(c[1]).not.toContain('user.name=TRMM Sync');
   });
 });

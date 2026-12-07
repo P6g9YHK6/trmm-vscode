@@ -3,7 +3,9 @@ import * as os from 'os';
 import * as path from 'path';
 import { execFileSync } from 'child_process';
 import { TrmmApi } from '../api/trmmApi';
+import { AxiosError } from 'axios';
 import { Logger, toErrorMessage } from '../logger';
+import { isGitMissing } from './gitSync';
 
 export const GIT_HISTORY_SCRIPT_NAME = '__git_history__';
 
@@ -15,11 +17,27 @@ export const BUNDLE_HEADER = 'TRMM-GIT-BUNDLE-V1\n';
 export const HISTORY_REF = 'refs/trmm/history';
 
 function git(cwd: string, args: string[]): string {
-  return execFileSync('git', args, { cwd, stdio: 'pipe' }).toString().trim();
+  try {
+    return execFileSync('git', args, { cwd, stdio: 'pipe' }).toString().trim();
+  } catch (e: unknown) {
+    if (isGitMissing(e)) throw new GitMissingError();
+    throw e;
+  }
 }
 
+class GitMissingError extends Error {
+  constructor() { super('git is not installed; git history sync needs it'); }
+}
+
+// For git calls whose failure is an answer (not an ancestor, no HEAD yet), but never
+// for git itself being unavailable
 function tryGit(cwd: string, args: string[]): string | null {
-  try { return git(cwd, args); } catch { return null; }
+  try {
+    return git(cwd, args);
+  } catch (e: unknown) {
+    if (e instanceof GitMissingError) throw e;
+    return null;
+  }
 }
 
 // A repo whose only commit is the one ensureGitRepo makes has no history worth keeping
@@ -53,7 +71,8 @@ async function fetchApiHistory(
   try {
     const bundlePath = path.join(tmpDir, 'history.bundle');
     fs.writeFileSync(bundlePath, Buffer.from(body.slice(BUNDLE_HEADER.length), 'base64'));
-    git(syncFolder, ['fetch', '--quiet', '--no-tags', bundlePath, `+HEAD:${HISTORY_REF}`]);
+    // fsck: a bundle from the API is untrusted input
+    git(syncFolder, ['-c', 'transfer.fsckObjects=true', 'fetch', '--quiet', '--no-tags', bundlePath, `+HEAD:${HISTORY_REF}`]);
     return { scriptId: gitScript.id, fetched: true };
   } catch (e: unknown) {
     outputChannel.appendLine(`  ⚠️ Could not read git history from the API: ${toErrorMessage(e)}`);
@@ -142,10 +161,12 @@ export async function pushGitHistory(
   }
 
   const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'trmm-git-'));
+  let bodySize = 0;
   try {
     const bundlePath = path.join(tmpDir, 'history.bundle');
     git(syncFolder, ['bundle', 'create', '--quiet', bundlePath, 'HEAD']);
     const body = BUNDLE_HEADER + fs.readFileSync(bundlePath).toString('base64');
+    bodySize = body.length;
 
     const scriptPayload = {
       name: GIT_HISTORY_SCRIPT_NAME,
@@ -172,8 +193,13 @@ export async function pushGitHistory(
     }
     git(syncFolder, ['update-ref', HISTORY_REF, localHead]);
   } catch (e: unknown) {
-    outputChannel.appendLine(`  ❌ Git history push failed: ${toErrorMessage(e)}`);
-    throw e;
+    const status = e instanceof AxiosError ? e.response?.status : undefined;
+    const tooBig = status === 413 || (status === 400 && /exceed|too large|too big/i.test(JSON.stringify(e instanceof AxiosError ? e.response?.data : '')));
+    const err = tooBig
+      ? new Error(`git history is too large for this server's request size limit (${Math.round(bodySize / 1048576)} MB); turn off trmm.enableGitHistory or raise the limit`)
+      : e;
+    outputChannel.appendLine(`  ❌ Git history push failed: ${toErrorMessage(err)}`);
+    throw err;
   } finally {
     fs.rmSync(tmpDir, { recursive: true, force: true });
   }
