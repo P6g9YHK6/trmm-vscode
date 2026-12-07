@@ -1,4 +1,4 @@
-import axios, { AxiosInstance } from 'axios';
+import axios, { AxiosInstance, InternalAxiosRequestConfig } from 'axios';
 import { getConfig } from '../utils/config';
 
 export interface Agent {
@@ -88,7 +88,30 @@ export interface ReportPayload {
   template_html?: number | null;
 }
 
+// Only requests that are safe to repeat are retried; a repeated POST could create a duplicate
+const RETRY_METHODS = new Set(['get', 'put', 'delete', 'head']);
+const RETRY_STATUS = new Set([429, 502, 503, 504]);
+const RETRY_CODES = new Set(['ECONNRESET', 'ETIMEDOUT', 'ECONNABORTED', 'EPIPE', 'EAI_AGAIN']);
+
+function shouldRetry(method: string | undefined, status: number | undefined, code: string | undefined): boolean {
+  if (!RETRY_METHODS.has((method || 'get').toLowerCase())) return false;
+  return status !== undefined ? RETRY_STATUS.has(status) : RETRY_CODES.has(code ?? '');
+}
+
+function retryDelay(retryAfter: string | undefined, attempt: number): number {
+  const seconds = Number(retryAfter);
+  if (retryAfter && Number.isFinite(seconds)) return Math.min(seconds * 1000, 30000);
+  return TrmmApi.retryBaseMs * 2 ** (attempt - 1);
+}
+
+function sleep(ms: number): Promise<void> {
+  return new Promise(resolve => setTimeout(resolve, ms));
+}
+
 export class TrmmApi {
+  static maxRetries = 3;
+  static retryBaseMs = 500;
+
   readonly apiUrl: string;
   private client: AxiosInstance;
 
@@ -112,11 +135,19 @@ export class TrmmApi {
           }
           return response;
         },
-        (error) => {
+        async (error) => {
+          const config = error.config as (InternalAxiosRequestConfig & { _retries?: number }) | undefined;
+          const status: number | undefined = error.response?.status;
           if (getConfig().verboseLogging) {
-            const { method, url } = error.config || {};
-            const status = error.response?.status || 'ERR';
-            console.log(`[trmm] ${(method || 'GET').toUpperCase()} ${url} → ${status}`);
+            console.log(`[trmm] ${(config?.method || 'GET').toUpperCase()} ${config?.url} → ${status || 'ERR'}`);
+          }
+          if (config && shouldRetry(config.method, status, error.code) && (config._retries ?? 0) < TrmmApi.maxRetries) {
+            config._retries = (config._retries ?? 0) + 1;
+            await sleep(retryDelay(error.response?.headers?.['retry-after'], config._retries));
+            return this.client.request(config);
+          }
+          if (status === 401 || status === 403) {
+            error.message = `Authentication failed (HTTP ${status}) for ${config?.url ?? 'request'}: check trmm.apiKey and that the key's user has permission`;
           }
           return Promise.reject(error);
         }
