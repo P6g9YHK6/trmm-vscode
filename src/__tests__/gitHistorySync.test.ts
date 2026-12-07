@@ -178,4 +178,15 @@ describe('git history sync', () => {
       process.env.PATH = oldPath;
     }
   });
+
+  it('refuses to upload a history above the size limit without contacting the server', async () => {
+    const store = fakeApi();
+    const a = repo();
+    const crypto = await import('crypto');
+    fs.writeFileSync(path.join(a, 'big.bin'), crypto.randomBytes(6 * 1024 * 1024));
+    git(a, 'add', 'big.bin');
+    git(a, 'commit', '-q', '-m', 'big');
+    await expect(pushGitHistory('https://x', 'k', a, log)).rejects.toThrow(/above the 5 MB limit.*enableGitHistory/);
+    expect(store.body).toBeUndefined();
+  });
 });

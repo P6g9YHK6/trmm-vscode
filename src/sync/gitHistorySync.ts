@@ -13,6 +13,10 @@ export const GIT_HISTORY_SCRIPT_NAME = '__git_history__';
 // Older versions stored a tarball of the whole .git folder, which is ignored.
 export const BUNDLE_HEADER = 'TRMM-GIT-BUNDLE-V1\n';
 
+// The history is stored as a script body. A 20 MB body got uWSGI workers OOM-killed on a
+// 2 GB TRMM server, so stay well below that
+export const MAX_HISTORY_BODY_BYTES = 5 * 1024 * 1024;
+
 // Local ref that holds the history last downloaded from the API
 export const HISTORY_REF = 'refs/trmm/history';
 
@@ -167,6 +171,9 @@ export async function pushGitHistory(
     git(syncFolder, ['bundle', 'create', '--quiet', bundlePath, 'HEAD']);
     const body = BUNDLE_HEADER + fs.readFileSync(bundlePath).toString('base64');
     bodySize = body.length;
+    if (bodySize > MAX_HISTORY_BODY_BYTES) {
+      throw new Error(`git history is ${(bodySize / 1048576).toFixed(1)} MB, above the ${MAX_HISTORY_BODY_BYTES / 1048576} MB limit for storing it on the TRMM server (large script bodies can exhaust its memory). Remove large files from the sync folder history or turn off trmm.enableGitHistory`);
+    }
 
     const scriptPayload = {
       name: GIT_HISTORY_SCRIPT_NAME,
