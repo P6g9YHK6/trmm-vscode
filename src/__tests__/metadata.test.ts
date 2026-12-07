@@ -529,3 +529,24 @@ describe('roundtrip', () => {
     expect(parsed!.code).toBe('Write-Host "hello"');
   });
 });
+
+describe('legacy unescaped backslashes', () => {
+  it('reads files written before backslashes were escaped using the stored meta_hash', async () => {
+    const { computeMetaHash, parseMetadata } = await import('../sync/metadata');
+    const meta: any = {
+      name: 'A', description: 'C:\\new\\temp', shell: 'powershell', category: '', supported_platforms: [],
+      args: [], env_vars: [], default_timeout: 90, run_as_user: false, syntax: '', favorite: false, hidden: false,
+      code_hash: 'x', ids: {},
+    };
+    const metaHash = computeMetaHash(meta);
+    const legacy = [
+      'Write-Host 1', '', '# --- TRMM METADATA BEGIN ---', '# name: A', '# description: C:\\new\\temp',
+      '# shell: powershell', '# category: ', '# supported_platforms: []', '# args: []', '# env_vars: []',
+      '# default_timeout: 90', '# run_as_user: false', '# syntax: ', '# favorite: false', '# hidden: false',
+      '# code_hash: x', `# meta_hash: ${metaHash}`, '# ids: ', '# --- TRMM METADATA END ---', '',
+    ].join('\n');
+    const parsed = parseMetadata(legacy, 'powershell')!;
+    expect(parsed.metadata.description).toBe('C:\\new\\temp');
+    expect(computeMetaHash(parsed.metadata)).toBe(metaHash);
+  });
+});

@@ -134,3 +134,15 @@ describe('pull change detection', () => {
     expect(fs.readFileSync(f, 'utf8')).toMatch(/^local/);
   });
 });
+
+describe('metadata escaping', () => {
+  it('round-trips backslashes and does not push an untouched file', async () => {
+    const desc = 'Writes to C:\\new\\temp and \\\\server\\share';
+    const api = fakeApi([script({ description: desc, syntax: '-Path C:\\new\nsecond line' })]);
+    await pull();
+    const r = await push();
+    expect(r.pushed).toBe(0);
+    expect(api.calls.filter(c => c.m === 'PUT')).toHaveLength(0);
+    expect(api.scripts[0].description).toBe(desc);
+  });
+});
