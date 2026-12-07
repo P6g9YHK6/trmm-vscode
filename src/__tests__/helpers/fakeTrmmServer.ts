@@ -124,6 +124,12 @@ export async function startFakeTrmm(key = 'test-key'): Promise<FakeTrmmServer> {
         if (method === 'PUT') { Object.assign(state.snippets[i], body); return send(200, 'saved'); }
         if (method === 'DELETE') { state.snippets.splice(i, 1); return send(200, 'deleted'); }
       }
+      // Like TRMM: report text fields are whitespace-trimmed on save, scripts are not
+      if (body && typeof body === 'object' && p.startsWith('/reporting/templates/')) {
+        for (const k of ['template_md', 'template_css', 'template_variables']) {
+          if (typeof body[k] === 'string') body[k] = body[k].trim();
+        }
+      }
       if (p === '/reporting/templates/') {
         if (method === 'GET') return send(200, state.reports);
         if (method === 'POST') { const r = { id: nextId++, ...body }; state.reports.push(r); return send(200, r); }

@@ -62,7 +62,8 @@ function removeEmptyDirs(dir: string): void {
 }
 
 export function computeReportHash(template_md: string, template_css: string, template_variables: string): string {
-  const lf = (t: string) => t.replace(/\r\n/g, '\n');
+  // TRMM trims report fields on save (DRF default), so surrounding whitespace never counts
+  const lf = (t: string) => (t ?? '').replace(/\r\n/g, '\n').trim();
   return sha256(lf(template_md) + '|||' + lf(template_css) + '|||' + lf(template_variables));
 }
 

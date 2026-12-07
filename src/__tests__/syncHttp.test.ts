@@ -292,3 +292,23 @@ describe('upgrading a folder from older versions', () => {
     expect(srv.scripts).toHaveLength(1);
   });
 });
+
+describe('report whitespace', () => {
+  it('is not confused by TRMM trimming report fields', async () => {
+    const d = tmp();
+    const rd = path.join(d, 'reports', 'R');
+    fs.mkdirSync(rd, { recursive: true });
+    fs.writeFileSync(path.join(rd, 'meta.json'), JSON.stringify({ name: 'R', type: 'markdown', depends_on: [], template_html: null, ids: {}, code_hash: '' }));
+    fs.writeFileSync(path.join(rd, 'template.md'), '# t\n');
+    fs.writeFileSync(path.join(rd, 'variables.yaml'), 'foo: bar\n');
+    await push(d, { reports: true });
+    const onConflict = vi.fn();
+    const p1 = await pull(d, { reports: true, strategy: 'ask', onConflict });
+    expect(p1.pulled).toBe(0);
+    fs.writeFileSync(path.join(rd, 'template.md'), '# t2\n');
+    const r = await push(d, { reports: true });
+    expect(r.errors).toEqual([]);
+    expect(r.pushed).toBe(1);
+    expect(srv.reports[0].template_md).toBe('# t2');
+  });
+});
