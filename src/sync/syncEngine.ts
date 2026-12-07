@@ -141,6 +141,14 @@ function tryParseMetadata(content: string, shell: string): { code: string; metad
   return parseMetadata(content, shell);
 }
 
+// The API body is compared against code_hash, which is always taken from the code part of a
+// local file. Trailing whitespace is trimmed and a metadata block uploaded with
+// stripMetadata=false is removed so both sides hash the same text.
+export function normalizeApiCode(code: string, shell: string): string {
+  const parsed = tryParseMetadata(code, shell);
+  return (parsed ? parsed.code : code).trimEnd();
+}
+
 function metadataFromHeader(header: ScriptHeader, codeHash: string, ids: Record<string, number>): ScriptMetadata {
   return {
     name: header.name,
@@ -234,7 +242,7 @@ export async function pullFromApi(
         continue;
       }
 
-      const newCode = download.code.trimEnd();
+      const newCode = normalizeApiCode(download.code, s.shell);
       const existing = readFile(filePath);
       const newHash = sha256(newCode);
       const existingParsed = existing ? tryParseMetadata(existing, s.shell) : null;
@@ -596,7 +604,7 @@ export async function pushToApi(
           // Staleness check: compare API content hash with local code_hash
           try {
             const current = await api.downloadScript(existingId);
-            const apiHash = sha256(current.code);
+            const apiHash = sha256(normalizeApiCode(current.code, parsed.metadata.shell));
             if (apiHash !== parsed.metadata.code_hash) {
               outputChannel.verbose(`  ⚠️ Stale: ${relPath} changed on API since last pull`);
               if ((staleStrategy ?? 'skip') === 'skip') {

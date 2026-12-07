@@ -146,3 +146,28 @@ describe('metadata escaping', () => {
     expect(api.scripts[0].description).toBe(desc);
   });
 });
+
+describe('API body normalisation', () => {
+  it('can push a script whose API body ends with a newline', async () => {
+    const api = fakeApi([script({ body: 'Write-Host a\r\n\r\n' })]);
+    await pull();
+    edit(fileA(), 'Write-Host a', 'Write-Host b');
+    const r = await push();
+    expect(r.errors).toEqual([]);
+    expect(api.scripts[0].body).toContain('Write-Host b');
+  });
+
+  it('strips a metadata block stored in the API body (stripMetadata=false)', async () => {
+    const api = fakeApi([script()]);
+    await pull();
+    api.scripts[0].body = fs.readFileSync(fileA(), 'utf8');
+    const r = await pull();
+    const content = fs.readFileSync(fileA(), 'utf8');
+    expect(content.match(/TRMM METADATA BEGIN/g)).toHaveLength(1);
+    expect(r.errors).toEqual([]);
+    edit(fileA(), 'Write-Host 1', 'Write-Host 2');
+    const p = await push();
+    expect(p.errors).toEqual([]);
+    expect(p.pushed).toBe(1);
+  });
+});
