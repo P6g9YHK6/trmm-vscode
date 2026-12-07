@@ -212,3 +212,24 @@ describe('report drafts', () => {
     expect(fs.existsSync(path.join(rd, 'template.md'))).toBe(true);
   });
 });
+
+describe('push deletes', () => {
+  it('does not delete a script on the API when its file was moved locally', async () => {
+    const api = fakeApi([script()]);
+    await pull();
+    fs.mkdirSync(path.join(dir, 'scripts', 'Moved'), { recursive: true });
+    fs.renameSync(fileA(), path.join(dir, 'scripts', 'Moved', 'renamed.ps1'));
+    const r = await push();
+    expect(r.deleted).toBe(0);
+    expect(api.calls.filter(c => c.m === 'DELETE')).toHaveLength(0);
+  });
+
+  it('still deletes a script on the API when its file was removed', async () => {
+    const api = fakeApi([script()]);
+    await pull();
+    fs.unlinkSync(fileA());
+    const r = await push();
+    expect(r.deleted).toBe(1);
+    expect(api.calls.some(c => c.m === 'DELETE' && c.url === '/scripts/1/')).toBe(true);
+  });
+});

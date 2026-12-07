@@ -788,9 +788,13 @@ export async function pushToApi(
   const newManifest = rebuildManifestFromDisk(syncFolder, apiUrl);
 
   if (enableScripts !== false) {
+    // Match by id, not path: a file that was moved or renamed locally still owns its script
+    const liveScriptIds = new Set(
+      Object.values(newManifest.files).filter(e => e.type === 'script').map(e => e.id),
+    );
     for (const [relPath, entry] of Object.entries(manifest.files)) {
       if (entry.type !== 'script') continue;
-      if (!newManifest.files[relPath]) {
+      if (!liveScriptIds.has(entry.id)) {
         if (confirmMutation && !(await confirmMutation('delete', `script: ${relPath}`))) {
           outputChannel.appendLine(`  ⏭️ Skipped delete (paranoid): ${relPath}`);
           result.skipped++;
