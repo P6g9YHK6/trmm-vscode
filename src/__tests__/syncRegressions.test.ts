@@ -171,3 +171,15 @@ describe('API body normalisation', () => {
     expect(p.pushed).toBe(1);
   });
 });
+
+describe('snippet fetch failure', () => {
+  it('keeps local snippet files when the snippet list cannot be fetched', async () => {
+    const api = fakeApi([], [{ id: 5, name: 'Snip', code: 'a' }]);
+    await pull();
+    const f = path.join(dir, 'snippets', 'Snip.ps1');
+    api.state.snippetsFail = true;
+    const r = await pull();
+    expect(r.errors.join()).toMatch(/snippets/);
+    expect(fs.existsSync(f)).toBe(true);
+  });
+});

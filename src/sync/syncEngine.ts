@@ -314,8 +314,10 @@ export async function pullFromApi(
     outputChannel.appendLine('\n----- Pull: Snippets -----');
 
     let apiSnippets: SnippetHeader[] = [];
+    let snippetsFetched = false;
     try {
       apiSnippets = await api.fetchSnippets();
+      snippetsFetched = true;
       outputChannel.verbose(`Found ${apiSnippets.length} snippets on API`);
     } catch (e: unknown) {
       result.errors.push(`Failed to fetch snippets: ${toErrorMessage(e)}`);
@@ -399,11 +401,13 @@ export async function pullFromApi(
       result.deleted += deleted;
     }
 
-    const snippetsKept = new Set<string>();
-    for (const sn of apiSnippets) {
-      snippetsKept.add(path.join(snippetsDir, `${sanitizeName(sn.name)}.ps1`));
+    if (snippetsFetched) {
+      const snippetsKept = new Set<string>();
+      for (const sn of apiSnippets) {
+        snippetsKept.add(path.join(snippetsDir, `${sanitizeName(sn.name)}.ps1`));
+      }
+      result.deleted += cleanObsoleteFiles(snippetsDir, snippetsKept, outputChannel, knownFiles);
     }
-    result.deleted += cleanObsoleteFiles(snippetsDir, snippetsKept, outputChannel, knownFiles);
 
     if (scriptsFetched) {
       removeEmptyDirs(scriptsDir);
