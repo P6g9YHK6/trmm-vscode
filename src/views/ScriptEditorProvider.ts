@@ -11,6 +11,7 @@ import { inferShell, isScriptFile, buildScriptPath } from '../utils/pathBuilder'
 import { hashUrl } from '../sync/hash';
 import { getWebviewHtml } from './scriptEditorWebview';
 import { toErrorMessage } from '../logger';
+import { isInsideFolder } from '../sync/syncEngine';
 
 let agentsCache: Agent[] = [];
 let cachedApiUrl = '';
@@ -335,11 +336,14 @@ export class ScriptEditorProvider implements vscode.WebviewViewProvider {
     const config = getConfig();
     if (!config.syncFolder) return;
 
-    const scriptsDir = path.join(config.syncFolder, 'scripts');
-    if (!oldPath.startsWith(scriptsDir)) return;
+    if (!isInsideFolder(path.join(config.syncFolder, 'scripts'), oldPath)) return;
 
     const newPath = buildScriptPath(config.syncFolder, meta.name, meta.category, shell);
     if (newPath === oldPath) return;
+    if (fs.existsSync(newPath)) {
+      vscode.window.showWarningMessage(`TRMM: Not moving the file, ${path.relative(config.syncFolder, newPath)} already exists.`);
+      return;
+    }
 
     await editor.document.save();
 

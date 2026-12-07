@@ -31,7 +31,7 @@ const h = vi.hoisted(() => {
     };
     return editor;
   }
-  return { Range, makeEditor, editor: undefined as any };
+  return { Range, makeEditor, editor: undefined as any, config: { syncFolder: '' } as Record<string, unknown> };
 });
 
 vi.mock('vscode', () => ({
@@ -44,7 +44,7 @@ vi.mock('vscode', () => ({
     showWarningMessage: vi.fn(),
   },
   workspace: {
-    getConfiguration: () => ({ get: (_k: string, d: unknown) => d }),
+    getConfiguration: () => ({ get: (k: string, d: unknown) => (h.config[k] || d) }),
     onDidChangeTextDocument: () => ({ dispose() {} }),
     openTextDocument: vi.fn(async () => ({})),
   },
@@ -119,5 +119,29 @@ describe('ScriptEditorProvider field updates', () => {
     const parsed = parseMetadata(text, 'powershell')!;
     expect(parsed.metadata.description).toBe('new');
     expect(parsed.code).toBe('Write-Host 1');
+  });
+
+  it('does not overwrite an existing file when the category change moves the script', async () => {
+    const fs = await import('fs');
+    const os = await import('os');
+    const path = await import('path');
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), 'trmm-move-'));
+    try {
+      h.config.syncFolder = root;
+      const src = path.join(root, 'scripts', 'A.ps1');
+      const dest = path.join(root, 'scripts', 'Tools', 'A.ps1');
+      fs.mkdirSync(path.dirname(dest), { recursive: true });
+      fs.writeFileSync(dest, 'someone else');
+      fs.writeFileSync(src, buildFileContent('Write-Host 1', baseMeta()));
+      h.editor = h.makeEditor(src, fs.readFileSync(src, 'utf8'));
+      const p = new ScriptEditorProvider({} as any, logger);
+      (p as any)._handleFieldUpdate('category', 'Tools');
+      await vi.runAllTimersAsync();
+      expect(fs.readFileSync(dest, 'utf8')).toBe('someone else');
+      expect(fs.existsSync(src)).toBe(true);
+    } finally {
+      h.config.syncFolder = '';
+      fs.rmSync(root, { recursive: true, force: true });
+    }
   });
 });
