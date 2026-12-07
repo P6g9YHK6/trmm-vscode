@@ -90,3 +90,21 @@ export function buildSnippetPath(
   const sanitized = sanitizeName(name);
   return path.join(syncFolder, 'snippets', `${sanitized}.ps1`);
 }
+
+// Hands out paths that stay distinct on case-insensitive filesystems (Windows, macOS):
+// a second "Foo.ps1" or "foo.ps1" becomes "foo-1.ps1". Callers should claim paths in a
+// stable order (e.g. by API id) so the suffixes don't move between pulls.
+export class PathAllocator {
+  private taken = new Set<string>();
+
+  claim(filePath: string, isFolder = false): string {
+    const ext = isFolder ? '' : path.extname(filePath);
+    const base = ext ? filePath.slice(0, -ext.length) : filePath;
+    let candidate = filePath;
+    for (let n = 1; this.taken.has(candidate.toLowerCase()); n++) {
+      candidate = `${base}-${n}${ext}`;
+    }
+    this.taken.add(candidate.toLowerCase());
+    return candidate;
+  }
+}

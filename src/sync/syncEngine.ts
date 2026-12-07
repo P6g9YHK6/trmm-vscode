@@ -4,7 +4,7 @@ import * as vscode from 'vscode';
 import { TrmmApi, ScriptHeader, ScriptDownload, SnippetHeader } from '../api/trmmApi';
 import { parseMetadata, parseBlockCommentMetadata, buildFileContent, buildSnippetFileContent, ScriptMetadata, computeMetaHash, hasMetadataMarker } from './metadata';
 import { sha256, hashUrl } from './hash';
-import { buildScriptPath, sanitizeName, inferShell, isScriptFile, categoryFromRelDir } from '../utils/pathBuilder';
+import { buildScriptPath, sanitizeName, inferShell, isScriptFile, categoryFromRelDir, PathAllocator } from '../utils/pathBuilder';
 import { getConfig } from '../utils/config';
 import { Logger, toErrorMessage } from '../logger';
 import { AxiosError } from 'axios';
@@ -219,17 +219,13 @@ export async function pullFromApi(
   }
 
   if (scriptsFetched) {
+  const scriptPaths = new PathAllocator();
+  apiScripts.sort((a, b) => a.id - b.id);
   for (const s of apiScripts) {
     try {
-      let filePath = buildScriptPath(syncFolder, s.name, s.category, s.shell);
-      if (keptFiles.has(filePath)) {
-        let counter = 1;
-        const ext = path.extname(filePath);
-        const base = filePath.slice(0, -ext.length);
-        while (keptFiles.has(filePath)) {
-          filePath = `${base}-${counter}${ext}`;
-          counter++;
-        }
+      const wanted = buildScriptPath(syncFolder, s.name, s.category, s.shell);
+      const filePath = scriptPaths.claim(wanted);
+      if (filePath !== wanted) {
         outputChannel.appendLine(`  ⚠️ Name collision resolved: ${s.name} → ${path.basename(filePath)}`);
       }
       keptFiles.add(filePath);
@@ -339,9 +335,12 @@ export async function pullFromApi(
       result.errors.push(`Failed to fetch snippets: ${toErrorMessage(e)}`);
     }
 
+    apiSnippets.sort((a, b) => a.id - b.id);
+    const snippetPaths = new PathAllocator();
+    const snippetFile = new Map(apiSnippets.map(sn => [sn.id, snippetPaths.claim(path.join(snippetsDir, `${sanitizeName(sn.name)}.ps1`))]));
     for (const sn of apiSnippets) {
       try {
-        const filePath = path.join(snippetsDir, `${sanitizeName(sn.name)}.ps1`);
+        const filePath = snippetFile.get(sn.id)!;
         keptFiles.add(filePath);
 
         const newCode = sn.code.trimEnd();
@@ -419,9 +418,7 @@ export async function pullFromApi(
 
     if (snippetsFetched) {
       const snippetsKept = new Set<string>();
-      for (const sn of apiSnippets) {
-        snippetsKept.add(path.join(snippetsDir, `${sanitizeName(sn.name)}.ps1`));
-      }
+      for (const filePath of snippetFile.values()) snippetsKept.add(filePath);
       result.deleted += cleanObsoleteFiles(snippetsDir, snippetsKept, outputChannel, knownFiles);
     }
 

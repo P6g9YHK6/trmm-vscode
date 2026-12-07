@@ -511,3 +511,34 @@ describe('unsafe report names', () => {
     expect(fs.readFileSync(path.join(dir, 'reports', 'unnamed', 'template.md'), 'utf8')).toBe('evil');
   });
 });
+
+describe('name collisions', () => {
+  it('gives scripts differing only in case their own file, stable across API order', async () => {
+    const api = fakeApi([script({ id: 2, name: 'foo', body: 'two' }), script({ id: 1, name: 'Foo', body: 'one' })]);
+    await pull();
+    const files = fs.readdirSync(path.join(dir, 'scripts')).sort();
+    expect(files).toEqual(['Foo.ps1', 'foo-1.ps1']);
+    expect(fs.readFileSync(path.join(dir, 'scripts', 'Foo.ps1'), 'utf8')).toMatch(/^one/);
+    api.scripts.reverse();
+    const r = await pull();
+    expect(r.pulled + r.created + r.deleted).toBe(0);
+    expect(fs.readFileSync(path.join(dir, 'scripts', 'foo-1.ps1'), 'utf8')).toMatch(/^two/);
+  });
+
+  it('gives snippets differing only in case their own file', async () => {
+    fakeApi([], [{ id: 5, name: 'Snip', code: 'a' }, { id: 6, name: 'snip', code: 'b' }]);
+    await pull();
+    expect(fs.readdirSync(path.join(dir, 'snippets')).sort()).toEqual(['Snip.ps1', 'snip-1.ps1']);
+  });
+
+  it('gives reports with the same folder name their own folder', async () => {
+    const rep = (id: number, name: string, md: string) => ({
+      id, name, template_md: md, template_css: '', template_variables: '',
+      type: 'markdown', depends_on: [], template_html: null,
+    });
+    fakeApi([], [], [rep(7, 'Monthly v1.2', 'a'), rep(8, 'monthly v1.2', 'b')]);
+    await pull('api', undefined, true);
+    expect(fs.readdirSync(path.join(dir, 'reports')).sort()).toEqual(['Monthly v1.2', 'monthly v1.2-1']);
+    expect(fs.readFileSync(path.join(dir, 'reports', 'monthly v1.2-1', 'template.md'), 'utf8')).toBe('b');
+  });
+});

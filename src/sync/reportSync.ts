@@ -1,7 +1,7 @@
 import * as fs from 'fs';
 import * as path from 'path';
 import { sha256, hashUrl } from './hash';
-import { sanitizeName } from '../utils/pathBuilder';
+import { sanitizeName, PathAllocator } from '../utils/pathBuilder';
 import { Logger, toErrorMessage } from '../logger';
 import { TrmmApi, ReportTemplate, ReportPayload, ReportTemplateType } from '../api/trmmApi';
 
@@ -155,9 +155,11 @@ export async function pullReportsFromApi(
 
   const keptFiles = new Set<string>();
 
+  const folders = new PathAllocator();
+  apiReports.sort((a, b) => a.id - b.id);
   for (const r of apiReports) {
     try {
-      const reportFolder = buildReportFolder(syncFolder, r.name);
+      const reportFolder = folders.claim(buildReportFolder(syncFolder, r.name), true);
       const metaFile = metaPath(reportFolder);
       keptFiles.add(metaFile);
 
