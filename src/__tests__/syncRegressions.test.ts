@@ -25,7 +25,7 @@ type FakeSnippet = { id: number; name: string; code: string };
 // Minimal in-memory TRMM API covering the endpoints the sync engine uses
 function fakeApi(scripts: FakeScript[], snippets: FakeSnippet[] = [], reports: any[] = []) {
   const calls: { m: string; url: string; data?: any }[] = [];
-  const state = { snippetsFail: false };
+  const state = { snippetsFail: false, reportingStatus: 0 };
   let nextId = 1000;
   const header = (s: FakeScript) => ({
     args: [], env_vars: [], default_timeout: 90, run_as_user: false, syntax: '', favorite: false,
@@ -39,7 +39,13 @@ function fakeApi(scripts: FakeScript[], snippets: FakeSnippet[] = [], reports: a
         if (state.snippetsFail) throw new Error('network down');
         return { data: snippets, status: 200 };
       }
-      if (url === '/reporting/templates/') return { data: reports };
+      if (url === '/reporting/templates/') {
+        if (state.reportingStatus) {
+          const { AxiosError: AE } = await vi.importActual<typeof import('axios')>('axios');
+          throw new AE('Request failed', 'ERR_BAD_REQUEST', undefined, undefined, { status: state.reportingStatus } as any);
+        }
+        return { data: reports };
+      }
       let m = url.match(/^\/scripts\/(\d+)\/download\/$/);
       if (m) return { data: { code: scripts.find(x => x.id === +m![1])!.body, filename: 'x' } };
       m = url.match(/^\/reporting\/templates\/(\d+)\/$/);
@@ -596,5 +602,23 @@ describe('report type change', () => {
     api.reports[0].template_md = '<h1>html</h1>';
     await pull('api', undefined, true);
     expect(fs.readdirSync(path.join(dir, 'reports', 'Monthly')).sort()).toEqual(['meta.json', 'style.css', 'template.html', 'variables.yaml']);
+  });
+});
+
+describe('servers without reporting', () => {
+  it('skips reports quietly when the reporting API is missing', async () => {
+    const api = fakeApi([script()]);
+    api.state.reportingStatus = 404;
+    const r = await pull('api', undefined, true);
+    expect(r.errors).toEqual([]);
+    api.state.reportingStatus = 403;
+    expect((await pull('api', undefined, true)).errors).toEqual([]);
+  });
+
+  it('still reports other failures', async () => {
+    const api = fakeApi([script()]);
+    api.state.reportingStatus = 500;
+    const r = await pull('api', undefined, true);
+    expect(r.errors.join()).toMatch(/Failed to fetch reports/);
   });
 });

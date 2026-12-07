@@ -1,5 +1,6 @@
 import * as fs from 'fs';
 import * as path from 'path';
+import { AxiosError } from 'axios';
 import { sha256, hashUrl } from './hash';
 import { readText } from '../utils/text';
 import { sanitizeName, PathAllocator } from '../utils/pathBuilder';
@@ -151,6 +152,12 @@ export async function pullReportsFromApi(
     apiReports = await api.fetchReportTemplates();
     outputChannel.verbose(`Found ${apiReports.length} reports on API`);
   } catch (e: unknown) {
+    // Servers without the reporting module answer 404 (or 403 without a sponsorship)
+    const status = e instanceof AxiosError ? e.response?.status : undefined;
+    if (status === 404 || status === 403) {
+      outputChannel.appendLine('  ⏭️ Reporting is not available on this server, skipping reports');
+      return result;
+    }
     const msg = toErrorMessage(e);
     result.errors.push(`Failed to fetch reports: ${msg}`);
     outputChannel.appendLine(`❌ ${msg}`);
