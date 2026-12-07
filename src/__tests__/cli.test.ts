@@ -165,3 +165,29 @@ describe('parseArgs', () => {
     expect(parseArgs().stripMetadata).toBe(false);
   });
 });
+
+describe('runImport', () => {
+  it('requires a sync folder instead of importing into the current directory', async () => {
+    vi.spyOn(console, 'error').mockImplementation(() => {});
+    const { runImport } = await import('../cli');
+    const code = await runImport({ gitUrl: 'https://github.com/a/b.git', syncFolder: '', gitPath: '' } as any, { appendLine() {} } as any);
+    expect(code).toBe(1);
+  });
+
+  it('never passes the git URL through a shell', async () => {
+    vi.spyOn(console, 'error').mockImplementation(() => {});
+    const fs = await import('fs');
+    const os = await import('os');
+    const path = await import('path');
+    const work = fs.mkdtempSync(path.join(os.tmpdir(), 'trmm-cli-'));
+    const marker = path.join(work, 'pwned');
+    try {
+      const { runImport } = await import('../cli');
+      const code = await runImport({ gitUrl: `https://invalid.invalid/a.git" ; touch ${marker}; "`, syncFolder: path.join(work, 's'), gitPath: '' } as any, { appendLine() {} } as any);
+      expect(code).not.toBe(0);
+      expect(fs.existsSync(marker)).toBe(false);
+    } finally {
+      fs.rmSync(work, { recursive: true, force: true });
+    }
+  });
+});

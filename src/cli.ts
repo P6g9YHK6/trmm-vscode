@@ -1,14 +1,10 @@
 #!/usr/bin/env node
 import * as path from 'path';
 import * as fs from 'fs';
-import { execSync } from 'child_process';
+import * as os from 'os';
 import { ConsoleLogger, toErrorMessage } from './logger';
 import { pullFromApi, pushToApi, ConfirmMutation } from './sync/syncEngine';
-import { extractOrgFromUrl, getRelativeDir, generateName } from './commands/importFromGit';
-import { buildScriptPath, inferShell, isScriptFile } from './utils/pathBuilder';
-import { parseMetadata, buildFileContent, ScriptMetadata } from './sync/metadata';
-import { sha256 } from './sync/hash';
-import { readReportFiles, templateExtension } from './sync/reportSync';
+import { extractOrgFromUrl, validateRepoUrl, cloneRepo, resolveImportDir, importRepoContents } from './sync/importRepo';
 
 // eslint-disable-next-line @typescript-eslint/no-var-requires
 const PKG_VERSION: string = require('../package.json').version;
@@ -192,8 +188,7 @@ async function main() {
   const logger = new ConsoleLogger(opts.verbose);
 
   if (opts.command === 'import') {
-    await runImport(opts, logger);
-    return;
+    process.exit(await runImport(opts, logger));
   }
 
   const syncFolder = path.resolve(opts.syncFolder);
@@ -272,127 +267,48 @@ async function main() {
   }
 }
 
-async function runImport(opts: CliOptions, logger: ConsoleLogger) {
-  const syncFolder = path.resolve(opts.syncFolder || process.env.TRMM_SYNC_FOLDER || '');
-  if (!syncFolder) {
-    console.error('Error: --sync-folder or TRMM_SYNC_FOLDER is required for import');
-    process.exit(1);
+export async function runImport(opts: CliOptions, logger: ConsoleLogger): Promise<number> {
+  if (!opts.syncFolder) {
+    console.error('Error: --sync-folder (-d) or TRMM_SYNC_FOLDER is required for import');
+    return 1;
   }
   if (!opts.gitUrl) {
-    console.error('Error: --git-url or TRMM_GIT_URL is required for import');
-    process.exit(1);
+    console.error('Error: --git-url (-g) or TRMM_GIT_URL is required for import');
+    return 1;
   }
-  if (!fs.existsSync(syncFolder)) {
-    fs.mkdirSync(syncFolder, { recursive: true });
+  const urlError = validateRepoUrl(opts.gitUrl);
+  if (urlError) {
+    console.error(`Error: ${urlError}`);
+    return 1;
   }
 
-  const repoUrl = opts.gitUrl;
-  const subfolder = opts.gitPath;
-  const org = extractOrgFromUrl(repoUrl);
+  const syncFolder = path.resolve(opts.syncFolder);
+  fs.mkdirSync(syncFolder, { recursive: true });
+  const org = extractOrgFromUrl(opts.gitUrl);
 
-  const tmpDir = fs.mkdtempSync(path.join(require('os').tmpdir(), 'trmm-import-'));
-  logger.appendLine(`\n📥 Importing from ${repoUrl}`);
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'trmm-import-'));
+  logger.appendLine(`\n📥 Importing from ${opts.gitUrl}`);
 
   try {
     logger.appendLine('   Cloning...');
-    execSync(`git clone --depth 1 "${repoUrl}" "${tmpDir}"`, { stdio: 'pipe', timeout: 60000 });
+    cloneRepo(opts.gitUrl, tmpDir);
 
-    const targetDir = subfolder ? path.join(tmpDir, subfolder) : tmpDir;
-    if (!fs.existsSync(targetDir)) {
-      console.error(`Error: Subfolder "${subfolder}" not found in repo`);
-      process.exit(1);
+    const targetDir = resolveImportDir(tmpDir, opts.gitPath);
+    if (!targetDir) {
+      console.error(`Error: Subfolder "${opts.gitPath}" not found in repo`);
+      return 1;
     }
 
-    const imported: string[] = [];
-    const renamed: string[] = [];
-    const skipped: string[] = [];
-    const errors: string[] = [];
-
-    function walk(dir: string): void {
-      for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
-        const full = path.join(dir, entry.name);
-        if (entry.isDirectory()) {
-          if (!entry.name.startsWith('.')) walk(full);
-        } else if (entry.isFile() && isScriptFile(full)) {
-          const relDir = getRelativeDir(full, targetDir);
-          const content = fs.readFileSync(full, 'utf-8');
-          const shell = inferShell(full);
-          const parsed = parseMetadata(content, shell);
-          const name = generateName(parsed, full);
-          const catParts: string[] = [org];
-          if (parsed && parsed.metadata.category?.trim()) {
-            catParts.push(parsed.metadata.category);
-          } else if (relDir) {
-            catParts.push(relDir);
-          } else {
-            catParts.push('uncategorised');
-          }
-          const category = catParts.join('/');
-          let destPath = buildScriptPath(syncFolder, name, category, shell);
-          let finalName = name;
-          if (fs.existsSync(destPath)) {
-            finalName = `${name}-${org}`;
-            destPath = buildScriptPath(syncFolder, finalName, category, shell);
-            renamed.push(`${name} → ${finalName}`);
-            if (fs.existsSync(destPath)) { skipped.push(finalName); continue; }
-          }
-          const newMeta: ScriptMetadata = {
-            name: finalName, description: parsed?.metadata.description || '', shell, category,
-            supported_platforms: parsed?.metadata.supported_platforms || [],
-            args: parsed?.metadata.args || [], env_vars: parsed?.metadata.env_vars || [],
-            default_timeout: parsed?.metadata.default_timeout ?? 90, run_as_user: false,
-            syntax: '', favorite: false, hidden: false, code_hash: sha256(content), ids: {},
-          };
-          try {
-            const fileContent = buildFileContent(parsed ? parsed.code : content, newMeta);
-            fs.mkdirSync(path.dirname(destPath), { recursive: true });
-            fs.writeFileSync(destPath, fileContent, 'utf-8');
-            imported.push(finalName);
-          } catch (e: unknown) {
-            errors.push(`${finalName}: ${e instanceof Error ? e.message : String(e)}`);
-          }
-        }
-      }
-    }
-
-    walk(targetDir);
-
-    const reportsSrcDir = path.join(targetDir, 'reports');
-    if (fs.existsSync(reportsSrcDir)) {
-      for (const entry of fs.readdirSync(reportsSrcDir, { withFileTypes: true })) {
-        if (!entry.isDirectory() || entry.name.startsWith('.')) continue;
-        const parsed = readReportFiles(path.join(reportsSrcDir, entry.name));
-        if (!parsed) { skipped.push(`reports/${entry.name} (invalid meta.json)`); continue; }
-        let destFolder = path.join(syncFolder, 'reports', entry.name);
-        if (fs.existsSync(destFolder)) {
-          const newName = `${entry.name}-${org}`;
-          destFolder = path.join(syncFolder, 'reports', newName);
-          renamed.push(`reports/${entry.name} → reports/${newName}`);
-          if (fs.existsSync(destFolder)) { skipped.push(`reports/${newName}`); continue; }
-        }
-        try {
-          fs.mkdirSync(destFolder, { recursive: true });
-          if (parsed.content.template_md) {
-            const ext = templateExtension(parsed.meta.type);
-            fs.writeFileSync(path.join(destFolder, `template${ext}`), parsed.content.template_md, 'utf-8');
-          }
-          if (parsed.content.template_css) fs.writeFileSync(path.join(destFolder, 'style.css'), parsed.content.template_css, 'utf-8');
-          if (parsed.content.template_variables) fs.writeFileSync(path.join(destFolder, 'variables.yaml'), parsed.content.template_variables, 'utf-8');
-          fs.writeFileSync(path.join(destFolder, 'meta.json'), JSON.stringify(parsed.meta, null, 2), 'utf-8');
-          imported.push(`reports/${path.basename(destFolder)}`);
-        } catch (e: unknown) { errors.push(`reports/${entry.name}: ${e instanceof Error ? e.message : String(e)}`); }
-      }
-    }
-
+    const { imported, renamed, skipped, errors } = importRepoContents(targetDir, syncFolder, org);
     console.log(`\n📊 Import complete:`);
     console.log(`   Imported: ${imported.length}`);
     if (renamed.length) console.log(`   Renamed: ${renamed.length}`);
     if (skipped.length) console.log(`   Skipped: ${skipped.length}`);
     if (errors.length) console.log(`   Errors: ${errors.length}`);
-    process.exit(errors.length > 0 ? 3 : 0);
+    return errors.length > 0 ? 3 : 0;
   } catch (e: unknown) {
     console.error(`Import failed: ${toErrorMessage(e)}`);
-    process.exit(2);
+    return 2;
   } finally {
     fs.rmSync(tmpDir, { recursive: true, force: true });
   }
