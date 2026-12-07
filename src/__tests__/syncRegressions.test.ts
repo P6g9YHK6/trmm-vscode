@@ -403,3 +403,48 @@ describe('nested categories', () => {
     expect(fs.existsSync(path.join(dir, 'scripts', 'a', 'b', 'New.ps1'))).toBe(true);
   });
 });
+
+describe('snippet push', () => {
+  const snipFile = () => path.join(dir, 'snippets', 'Snip.ps1');
+
+  it('uploads a local snippet edit', async () => {
+    const api = fakeApi([], [{ id: 5, name: 'Snip', code: 'a' }]);
+    await pull();
+    edit(snipFile(), /^a/, 'b');
+    const r = await push();
+    expect(r.pushed).toBe(1);
+    expect(api.snippets[0].code).toBe('b');
+    const again = await push();
+    expect(again.pushed).toBe(0);
+  });
+
+  it('creates a new snippet file on the API and records its id', async () => {
+    const api = fakeApi([], []);
+    await pull();
+    fs.mkdirSync(path.join(dir, 'snippets'), { recursive: true });
+    fs.writeFileSync(path.join(dir, 'snippets', 'New.ps1'), 'Write-Host snip');
+    const r = await push();
+    expect(r.created).toBe(1);
+    expect(api.snippets[0]).toMatchObject({ name: 'New', code: 'Write-Host snip' });
+    expect(fs.readFileSync(path.join(dir, 'snippets', 'New.ps1'), 'utf8')).toContain('TRMM METADATA BEGIN');
+  });
+
+  it('skips a stale snippet', async () => {
+    const api = fakeApi([], [{ id: 5, name: 'Snip', code: 'a' }]);
+    await pull();
+    edit(snipFile(), /^a/, 'b');
+    api.snippets[0].code = 'changed on server';
+    const r = await push();
+    expect(r.pushed).toBe(0);
+    expect(r.errors.join()).toMatch(/stale/);
+  });
+
+  it('deletes a snippet removed locally', async () => {
+    const api = fakeApi([], [{ id: 5, name: 'Snip', code: 'a' }]);
+    await pull();
+    fs.unlinkSync(snipFile());
+    const r = await push();
+    expect(r.deleted).toBe(1);
+    expect(api.calls.some(c => c.m === 'DELETE' && c.url === '/scripts/snippets/5/')).toBe(true);
+  });
+});

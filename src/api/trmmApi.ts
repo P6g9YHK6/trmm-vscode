@@ -275,7 +275,11 @@ export class TrmmApi {
   // Snippet endpoints
   async createSnippet(payload: { name: string; code: string }): Promise<{ id: number }> {
     const { data } = await this.client.post('/scripts/snippets/', payload);
-    return data;
+    if (data && typeof data.id === 'number') return { id: data.id };
+    // The API answers with a message, not the new object
+    const matches = (await this.fetchSnippets()).filter(s => s.name === payload.name);
+    if (matches.length > 0) return { id: matches.reduce((a, b) => (a.id > b.id ? a : b)).id };
+    throw new Error(`createSnippet: snippet "${payload.name}" was created but not found in snippets list`);
   }
 
   async updateSnippet(id: number, payload: { name: string; code: string }): Promise<void> {

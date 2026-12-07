@@ -818,6 +818,10 @@ export async function pushToApi(
   }
   }
 
+  if (enableScripts !== false) {
+    await pushSnippets(api, apiUrl, syncFolder, outputChannel, result, brokenFiles, confirmMutation, staleStrategy);
+  }
+
   if (enableReports !== false) {
     const reportResult = await pushReportsToApi(apiUrl, apiKey, syncFolder, outputChannel, confirmMutation, staleStrategy);
     result.pushed += reportResult.pushed;
@@ -882,10 +886,33 @@ export async function pushToApi(
     }
   }
 
-  for (const [relPath, entry] of Object.entries(manifest.files)) {
-    if (entry.type !== 'snippet') continue;
-    if (!newManifest.files[relPath]) {
-      newManifest.files[relPath] = entry;
+  if (enableScripts !== false) {
+    const liveSnippetIds = new Set(
+      Object.values(newManifest.files).filter(e => e.type === 'snippet').map(e => e.id),
+    );
+    for (const relPath of brokenFiles) {
+      const entry = manifest.files[relPath];
+      if (entry?.type === 'snippet') {
+        liveSnippetIds.add(entry.id);
+        newManifest.files[relPath] = entry;
+      }
+    }
+    for (const [relPath, entry] of Object.entries(manifest.files)) {
+      if (entry.type !== 'snippet' || liveSnippetIds.has(entry.id)) continue;
+      if (confirmMutation && !(await confirmMutation('delete', `snippet: ${relPath}`))) {
+        outputChannel.appendLine(`  ⏭️ Skipped delete (paranoid): ${relPath}`);
+        newManifest.files[relPath] = entry;
+        result.skipped++;
+        continue;
+      }
+      try {
+        await api.deleteSnippet(entry.id);
+        outputChannel.appendLine(`  🗑️ Deleted snippet on API: ${relPath} (ID: ${entry.id})`);
+        result.deleted++;
+      } catch (e: unknown) {
+        result.errors.push(`Failed to delete snippet ${relPath} (ID: ${entry.id}): ${toErrorMessage(e)}`);
+        newManifest.files[relPath] = entry;
+      }
     }
   }
 
@@ -911,6 +938,94 @@ export async function pushToApi(
   }
 
   return result;
+}
+
+async function pushSnippets(
+  api: TrmmApi,
+  apiUrl: string,
+  syncFolder: string,
+  outputChannel: Logger,
+  result: SyncResult,
+  brokenFiles: Set<string>,
+  confirmMutation?: ConfirmMutation,
+  staleStrategy?: 'overwrite' | 'skip',
+): Promise<void> {
+  const snippetsDir = path.join(syncFolder, 'snippets');
+  if (!fs.existsSync(snippetsDir)) return;
+
+  outputChannel.appendLine('\n----- Push: Snippets -----');
+  let apiSnippets: SnippetHeader[] | null = null;
+  const h = hashUrl(apiUrl);
+
+  for (const filePath of findFiles(snippetsDir)) {
+    const relPath = path.relative(syncFolder, filePath);
+    try {
+      const content = readFile(filePath);
+      if (!content || !content.trim()) continue;
+      const parsed = parseMetadata(content, 'powershell');
+
+      if (!parsed && hasMetadataMarker(content)) {
+        brokenFiles.add(relPath);
+        result.errors.push(`Skipped ${relPath}: metadata block is damaged (check the BEGIN/END marker lines)`);
+        continue;
+      }
+
+      const code = parsed ? parsed.code : content.trimEnd();
+      const currentHash = sha256(code);
+      const name = parsed?.metadata.name || path.basename(filePath, path.extname(filePath));
+      const existingId = parsed?.metadata.ids[h];
+      if (existingId !== undefined && currentHash === parsed!.metadata.code_hash) {
+        result.skipped++;
+        continue;
+      }
+
+      const writeBack = (id: number) => {
+        const meta: ScriptMetadata = parsed?.metadata ?? {
+          name, description: '', shell: 'powershell', category: '', supported_platforms: [], args: [],
+          env_vars: [], default_timeout: 90, run_as_user: false, syntax: '', favorite: false, hidden: false,
+          code_hash: '', ids: {},
+        };
+        meta.ids = { ...meta.ids, [h]: id };
+        meta.code_hash = currentHash;
+        meta.meta_hash = computeMetaHash(meta);
+        writeFile(filePath, buildSnippetFileContent(code, meta));
+      };
+
+      if (existingId !== undefined) {
+        apiSnippets ??= await api.fetchSnippets();
+        const current = apiSnippets.find(sn => sn.id === existingId);
+        if (current && sha256(current.code.trimEnd()) !== parsed!.metadata.code_hash && (staleStrategy ?? 'skip') === 'skip') {
+          result.errors.push(`Skipped update of ${relPath}: API has changed (stale). Run pull first.`);
+          result.skipped++;
+          continue;
+        }
+        const type = current ? 'update' : 'create';
+        if (confirmMutation && !(await confirmMutation(type, `snippet: ${relPath}`))) {
+          result.skipped++;
+          continue;
+        }
+        if (current) {
+          await api.updateSnippet(existingId, { name, code });
+          writeBack(existingId);
+          result.pushed++;
+          outputChannel.appendLine(`  📤 Updated snippet: ${relPath}`);
+          continue;
+        }
+        outputChannel.appendLine(`  ⚠️ Snippet #${existingId} not found on API, will re-create`);
+      } else if (confirmMutation && !(await confirmMutation('create', `snippet: ${relPath}`))) {
+        result.skipped++;
+        continue;
+      }
+
+      const created = await api.createSnippet({ name, code });
+      writeBack(created.id);
+      result.created++;
+      outputChannel.appendLine(`  ✅ Created snippet on API: ${relPath} (ID: ${created.id})`);
+    } catch (e: unknown) {
+      result.errors.push(`Failed to push snippet ${relPath}: ${toErrorMessage(e)}`);
+      outputChannel.appendLine(`  ❌ ${relPath}: ${toErrorMessage(e)}`);
+    }
+  }
 }
 
 export function findFiles(dir: string): string[] {
