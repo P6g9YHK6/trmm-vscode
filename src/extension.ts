@@ -16,7 +16,6 @@ import { inferShell, isScriptFile } from './utils/pathBuilder';
 import { TrmmApi } from './api/trmmApi';
 import { ScriptEditorProvider } from './views/ScriptEditorProvider';
 import { SnippetLinkProvider } from './providers/snippetLinkProvider';
-import { TrmmScmProvider } from './scmProvider';
 import { Logger, LogChannel, toErrorMessage } from './logger';
 import * as fs from 'fs';
 
@@ -110,6 +109,29 @@ export async function activate(context: vscode.ExtensionContext) {
     })
   );
 
+  context.subscriptions.push(
+    vscode.commands.registerCommand('trmm.resetSettings', async () => {
+      const confirmed = await vscode.window.showWarningMessage(
+        'This will reset all TRMM settings to defaults and clear your API key. Continue?',
+        'Reset', 'Cancel'
+      );
+      if (confirmed !== 'Reset') { return; }
+
+      const cfg = vscode.workspace.getConfiguration('trmm');
+      await cfg.update('apiUrl', undefined, vscode.ConfigurationTarget.Global);
+      await cfg.update('apiKey', undefined, vscode.ConfigurationTarget.Global);
+      await cfg.update('syncFolder', undefined, vscode.ConfigurationTarget.Global);
+      await cfg.update('autoSync', undefined, vscode.ConfigurationTarget.Global);
+      await cfg.update('autoSaveDelay', undefined, vscode.ConfigurationTarget.Global);
+      await cfg.update('remoteName', undefined, vscode.ConfigurationTarget.Global);
+      await clearSecretApiKey();
+      await context.globalState.update('trmm.setupCompleted', false);
+      await context.globalState.update('trmm.lastSync', undefined);
+
+      vscode.window.showInformationMessage('TRMM settings have been reset.');
+    })
+  );
+
   const editorProvider = new ScriptEditorProvider(context.extensionUri, outputChannel);
   context.subscriptions.push(
     vscode.window.registerWebviewViewProvider(ScriptEditorProvider.viewType, editorProvider)
@@ -121,20 +143,6 @@ export async function activate(context: vscode.ExtensionContext) {
       new SnippetLinkProvider(),
     )
   );
-
-  const scmProvider = new TrmmScmProvider(getConfig().syncFolder || '');
-  context.subscriptions.push(scmProvider);
-  scmProvider.refresh();
-
-  if (getConfig().syncFolder) {
-    const watcher = vscode.workspace.createFileSystemWatcher(
-      new vscode.RelativePattern(getConfig().syncFolder, '{scripts,snippets}/**')
-    );
-    watcher.onDidChange(() => scmProvider.refresh());
-    watcher.onDidCreate(() => scmProvider.refresh());
-    watcher.onDidDelete(() => scmProvider.refresh());
-    context.subscriptions.push(watcher);
-  }
 
 }
 

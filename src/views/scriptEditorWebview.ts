@@ -185,9 +185,43 @@ input[type="checkbox"] { accent-color: var(--focus-border); cursor: pointer; }
 #btn-test-server:hover:not(:disabled) { background: var(--btn-secondary-hover); }
 #action-buttons button:disabled { opacity: 0.4; cursor: default; }
 
+#header-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 4px 8px;
+  border-bottom: 1px solid var(--border);
+  background: var(--bg);
+}
+#header-bar .title {
+  font-size: 11px;
+  font-weight: 600;
+  text-transform: uppercase;
+  opacity: 0.7;
+}
+#btn-settings {
+  background: none;
+  border: none;
+  color: var(--fg);
+  cursor: pointer;
+  padding: 2px 4px;
+  font-size: 14px;
+  opacity: 0.6;
+  border-radius: 2px;
+}
+#btn-settings:hover {
+  opacity: 1;
+  background: var(--input-bg);
+}
+
 </style>
 </head>
 <body>
+
+<div id="header-bar">
+  <span class="title">TRMM Script Editor</span>
+  <button id="btn-settings" title="TRMM Settings">⚙</button>
+</div>
 
 <div id="no-script">Open a TRMM script file to edit metadata<span class="reason" id="no-script-reason"></span></div>
 <div id="no-config">Configure settings to enable script editing<span class="detail" id="no-config-detail"></span> — <a href="#" id="open-settings-link">Open Settings</a></div>
@@ -803,6 +837,11 @@ input[type="checkbox"] { accent-color: var(--focus-border); cursor: pointer; }
 
   // --- Notify ready ---
   send('ready');
+
+  // --- Settings button ---
+  el('btn-settings').addEventListener('click', () => {
+    send('openSettings');
+  });
 })();
 </script>
 </body>

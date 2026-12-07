@@ -113,13 +113,5 @@ export async function showSetupWizard(context: vscode.ExtensionContext): Promise
 
   await context.globalState.update('trmm.setupCompleted', true);
 
-  const action = await vscode.window.showInformationMessage(
-    '✅ TRMM is configured! Ready to sync your scripts.',
-    'Pull Scripts Now', 'Open Editor'
-  );
-  if (action === 'Pull Scripts Now') {
-    vscode.commands.executeCommand('trmm.pull');
-  } else if (action === 'Open Editor') {
-    vscode.commands.executeCommand('trmm.openEditor');
-  }
+  vscode.commands.executeCommand('trmm.openEditor');
 }
