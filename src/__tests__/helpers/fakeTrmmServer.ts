@@ -87,6 +87,10 @@ export async function startFakeTrmm(key = 'test-key'): Promise<FakeTrmmServer> {
       };
       if (req.headers['x-api-key'] !== state.key) return send(401, { detail: 'Invalid API key' });
 
+      // Test-only: lets a test running in another process see what the server received
+      if (method === 'GET' && p === '/__test__/requests') return send(200, state.requests.slice(0, -1));
+      if (method === 'GET' && p === '/__test__/state') return send(200, { scripts: state.scripts, snippets: state.snippets });
+
       let m: RegExpMatchArray | null;
       if (method === 'GET' && p === '/agents/') return send(200, state.agents);
       if (method === 'GET' && p === '/scripts/') {

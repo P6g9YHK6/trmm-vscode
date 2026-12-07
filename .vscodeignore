@@ -5,3 +5,12 @@ tsconfig.json
 node_modules/
 esbuild.js
 *.vsix
+out-test/**
+test-integration/**
+tsconfig.integration.json
+coverage/**
+vitest.config.ts
+eslint.config.js
+.github/**
+.test-tmp/**
+.vscode-test/**
