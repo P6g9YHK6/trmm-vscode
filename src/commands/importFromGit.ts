@@ -54,7 +54,7 @@ export function registerImportFromGitCommand(context: vscode.ExtensionContext, o
 
       try {
         outputChannel.appendLine('   Cloning...');
-        cloneRepo(repoUrl, tmpDir);
+        cloneRepo(repoUrl, tmpDir, false);
 
         const targetDir = resolveImportDir(tmpDir, subfolder);
         if (!targetDir) {

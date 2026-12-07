@@ -44,8 +44,14 @@ export function validateRepoUrl(repoUrl: string): string | null {
   return null;
 }
 
-export function cloneRepo(repoUrl: string, destDir: string): void {
-  execFileSync('git', ['-c', 'protocol.file.allow=never', 'clone', '--depth', '1', '--', repoUrl, destDir], { stdio: 'pipe', timeout: 60000 });
+// interactive=false (the extension) stops git from waiting on a credential prompt nobody
+// can see; the CLI keeps it so private repos can be cloned from a terminal
+export function cloneRepo(repoUrl: string, destDir: string, interactive = true): void {
+  execFileSync('git', ['-c', 'protocol.file.allow=never', 'clone', '--depth', '1', '--', repoUrl, destDir], {
+    stdio: 'pipe',
+    timeout: 60000,
+    env: interactive ? process.env : { ...process.env, GIT_TERMINAL_PROMPT: '0' },
+  });
 }
 
 // Returns the folder to import from, or null when the subfolder is missing or outside the clone
@@ -169,7 +175,7 @@ export function importRepoContents(targetDir: string, syncFolder: string, org: s
         if (parsed.content.template_variables) {
           fs.writeFileSync(path.join(destFolder, 'variables.yaml'), parsed.content.template_variables, 'utf-8');
         }
-        fs.writeFileSync(path.join(destFolder, 'meta.json'), JSON.stringify(parsed.meta, null, 2), 'utf-8');
+        fs.writeFileSync(path.join(destFolder, 'meta.json'), JSON.stringify({ ...parsed.meta, ids: {}, code_hash: '', meta_hash: undefined }, null, 2), 'utf-8');
         imported.push(`reports/${path.basename(destFolder)}`);
       } catch (e: unknown) {
         errors.push(`reports/${entry.name}: ${e instanceof Error ? e.message : String(e)}`);
