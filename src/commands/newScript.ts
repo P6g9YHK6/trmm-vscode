@@ -3,7 +3,7 @@ import * as path from 'path';
 import * as fs from 'fs';
 import { getConfig } from '../utils/config';
 import { buildFileContent, ScriptMetadata } from '../sync/metadata';
-import { sha256 } from '../sync/hash';
+import { codeHash } from '../sync/hash';
 import { buildScriptPath, getExtension, sanitizeName } from '../utils/pathBuilder';
 
 export function registerNewScriptCommand(context: vscode.ExtensionContext) {
@@ -73,7 +73,7 @@ export function registerNewScriptCommand(context: vscode.ExtensionContext) {
         syntax: '',
         favorite: false,
         hidden: false,
-        code_hash: sha256(stubCode),
+        code_hash: codeHash(stubCode),
         ids: {},
       };
 

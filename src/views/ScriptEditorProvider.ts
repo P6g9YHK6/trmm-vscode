@@ -10,6 +10,7 @@ import {
 import { inferShell, isScriptFile, buildScriptPath } from '../utils/pathBuilder';
 import { hashUrl } from '../sync/hash';
 import { getWebviewHtml } from './scriptEditorWebview';
+import { readText } from '../utils/text';
 import { toErrorMessage } from '../logger';
 import { isInsideFolder } from '../sync/syncEngine';
 
@@ -326,7 +327,7 @@ export class ScriptEditorProvider implements vscode.WebviewViewProvider {
             cats.add(path.relative(scriptsDir, fullPath).split(path.sep).join('/'));
             walk(fullPath);
           } else if (entry.isFile() && isScriptFile(fullPath)) {
-            const content = fs.readFileSync(fullPath, 'utf-8');
+            const content = readText(fullPath) ?? '';
             const shell = inferShell(fullPath);
             const parsed = this._tryParseAll(content, shell, fullPath);
             if (parsed?.metadata.category) cats.add(parsed.metadata.category);

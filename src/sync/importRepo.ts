@@ -3,7 +3,8 @@ import * as path from 'path';
 import { execFileSync } from 'child_process';
 import { buildScriptPath, inferShell, isScriptFile } from '../utils/pathBuilder';
 import { parseMetadata, buildFileContent, ScriptMetadata } from './metadata';
-import { sha256 } from './hash';
+import { codeHash } from './hash';
+import { readText } from '../utils/text';
 import { readReportFiles, templateExtension } from './reportSync';
 
 // Shared by the Import from Git command and the CLI import
@@ -75,7 +76,7 @@ export function importRepoContents(targetDir: string, syncFolder: string, org: s
         if (!entry.name.startsWith('.')) walk(full);
       } else if (entry.isFile() && isScriptFile(full)) {
         const relDir = getRelativeDir(full, targetDir);
-        const content = fs.readFileSync(full, 'utf-8');
+        const content = readText(full) ?? '';
         const shell = inferShell(full);
         const parsed = parseMetadata(content, shell);
 
@@ -117,7 +118,7 @@ export function importRepoContents(targetDir: string, syncFolder: string, org: s
           syntax: parsed?.metadata.syntax || '',
           favorite: parsed?.metadata.favorite ?? false,
           hidden: parsed?.metadata.hidden ?? false,
-          code_hash: sha256(content),
+          code_hash: codeHash(content),
           ids: {},
         };
 

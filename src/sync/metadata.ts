@@ -287,9 +287,15 @@ export function buildMetadataBlock(metadata: ScriptMetadata): string {
   return lines.join('\n');
 }
 
+// Files that use CRLF keep CRLF for the metadata block too
+function eolOf(code: string): string {
+  return code.includes('\r\n') ? '\r\n' : '\n';
+}
+
 export function buildFileContent(code: string, metadata: ScriptMetadata): string {
-  const metaBlock = buildMetadataBlock(metadata);
-  return `${code}\n\n${metaBlock}\n`;
+  const eol = eolOf(code);
+  const metaBlock = buildMetadataBlock(metadata).split('\n').join(eol);
+  return `${code}${eol}${eol}${metaBlock}${eol}`;
 }
 
 export function buildSnippetFileContent(code: string, metadata: ScriptMetadata): string {
@@ -313,7 +319,8 @@ export function buildSnippetFileContent(code: string, metadata: ScriptMetadata):
 
   lines.push(`${prefix}${END_MARKER}`);
 
-  return `${code}\n\n${lines.join('\n')}\n`;
+  const eol = eolOf(code);
+  return `${code}${eol}${eol}${lines.join(eol)}${eol}`;
 }
 
 export function getMetadataValue(metadata: ScriptMetadata, key: string): string {

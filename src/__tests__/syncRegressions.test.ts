@@ -542,3 +542,45 @@ describe('name collisions', () => {
     expect(fs.readFileSync(path.join(dir, 'reports', 'monthly v1.2-1', 'template.md'), 'utf8')).toBe('b');
   });
 });
+
+describe('encodings and line endings', () => {
+  it('does not push a file only because an editor added a UTF-8 BOM', async () => {
+    const api = fakeApi([script()]);
+    await pull();
+    fs.writeFileSync(fileA(), '﻿' + fs.readFileSync(fileA(), 'utf8'));
+    const r = await push();
+    expect(r.pushed).toBe(0);
+    expect(api.calls.filter(c => c.m === 'PUT')).toHaveLength(0);
+  });
+
+  it('does not push or conflict when the checkout uses CRLF', async () => {
+    const api = fakeApi([script({ body: 'line1\nline2' })]);
+    await pull();
+    fs.writeFileSync(fileA(), fs.readFileSync(fileA(), 'utf8').replace(/\n/g, '\r\n'));
+    expect((await push()).pushed).toBe(0);
+    const onConflict = vi.fn();
+    await pull('ask', onConflict);
+    expect(onConflict).not.toHaveBeenCalled();
+    expect(api.calls.filter(c => c.m === 'PUT')).toHaveLength(0);
+  });
+
+  it('pushes an edit in a UTF-16 file without a BOM in the body', async () => {
+    const api = fakeApi([script()]);
+    await pull();
+    const text = fs.readFileSync(fileA(), 'utf8').replace('Write-Host 1', 'Write-Host ü');
+    fs.writeFileSync(fileA(), Buffer.concat([Buffer.from([0xff, 0xfe]), Buffer.from(text, 'utf16le')]));
+    const r = await push();
+    expect(r.pushed).toBe(1);
+    expect(api.scripts[0].body).toBe('Write-Host ü');
+  });
+
+  it('keeps CRLF when rewriting the metadata block', async () => {
+    const api = fakeApi([script({ body: 'a\r\nb' })]);
+    await pull();
+    edit(fileA(), 'a\r\nb', 'a\r\nc');
+    await push();
+    const content = fs.readFileSync(fileA(), 'utf8');
+    expect(content.replace(/\r\n/g, '')).not.toContain('\n');
+    expect(api.scripts[0].body).toBe('a\r\nc');
+  });
+});

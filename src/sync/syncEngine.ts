@@ -3,7 +3,8 @@ import * as path from 'path';
 import * as vscode from 'vscode';
 import { TrmmApi, ScriptHeader, ScriptDownload, SnippetHeader } from '../api/trmmApi';
 import { parseMetadata, parseBlockCommentMetadata, buildFileContent, buildSnippetFileContent, ScriptMetadata, computeMetaHash, hasMetadataMarker } from './metadata';
-import { sha256, hashUrl } from './hash';
+import { codeHash, hashUrl } from './hash';
+import { readText } from '../utils/text';
 import { buildScriptPath, sanitizeName, inferShell, isScriptFile, categoryFromRelDir, PathAllocator } from '../utils/pathBuilder';
 import { getConfig } from '../utils/config';
 import { Logger, toErrorMessage } from '../logger';
@@ -104,11 +105,7 @@ function ensureDir(dir: string): void {
 }
 
 function readFile(p: string): string | null {
-  try {
-    return fs.readFileSync(p, 'utf-8');
-  } catch {
-    return null;
-  }
+  return readText(p);
 }
 
 function writeFile(p: string, content: string): void {
@@ -242,7 +239,7 @@ export async function pullFromApi(
 
       const newCode = normalizeApiCode(download.code, s.shell);
       const existing = readFile(filePath);
-      const newHash = sha256(newCode);
+      const newHash = codeHash(newCode);
       const existingParsed = existing ? tryParseMetadata(existing, s.shell) : null;
       const existingIds = existingParsed?.metadata.ids || {};
       const apiMeta = metadataFromHeader(s, newHash, { ...existingIds, [hashUrl(apiUrl)]: s.id });
@@ -254,7 +251,7 @@ export async function pullFromApi(
           result.skipped++;
         } else if (existingParsed) {
           const localMeta = existingParsed.metadata;
-          const localCodeHash = sha256(existingParsed.code);
+          const localCodeHash = codeHash(existingParsed.code);
           const localMetaHash = computeMetaHash(localMeta);
           // Files written before meta_hash existed: treat their metadata as the baseline
           const baseMetaHash = localMeta.meta_hash || localMetaHash;
@@ -349,8 +346,8 @@ export async function pullFromApi(
         if (existing !== null) {
           const parsed = tryParseMetadata(existing, 'powershell');
           if (parsed) {
-            const existingHash = sha256(parsed.code);
-            const newHash = sha256(newCode);
+            const existingHash = codeHash(parsed.code);
+            const newHash = codeHash(newCode);
             const localChanged = existingHash !== parsed.metadata.code_hash;
             const apiChanged = newHash !== parsed.metadata.code_hash;
 
@@ -383,7 +380,7 @@ export async function pullFromApi(
           } else {
             const newMeta: ScriptMetadata = {
               name: sn.name, description: '', shell: 'powershell',
-              code_hash: sha256(newCode), ids: { [hashUrl(apiUrl)]: sn.id },
+              code_hash: codeHash(newCode), ids: { [hashUrl(apiUrl)]: sn.id },
               category: '', supported_platforms: [], args: [], env_vars: [],
               default_timeout: 90, run_as_user: false, syntax: '',
               favorite: false, hidden: false,
@@ -395,7 +392,7 @@ export async function pullFromApi(
         } else {
           const newMeta: ScriptMetadata = {
             name: sn.name, description: '', shell: 'powershell',
-            code_hash: sha256(newCode), ids: { [hashUrl(apiUrl)]: sn.id },
+            code_hash: codeHash(newCode), ids: { [hashUrl(apiUrl)]: sn.id },
             category: '', supported_platforms: [], args: [], env_vars: [],
             default_timeout: 90, run_as_user: false, syntax: '',
             favorite: false, hidden: false,
@@ -525,7 +522,7 @@ async function pushSingleFileNow(
   const existingId = parsed.metadata.ids[hashUrl(apiUrl)];
   if (existingId === undefined) return { status: 'no-id', message: 'No API ID for this instance. Use "TRMM: Push All" to create it.' };
 
-  const currentHash = sha256(parsed.code);
+  const currentHash = codeHash(parsed.code);
   const currentMetaHash = computeMetaHash(parsed.metadata);
   if (currentHash === parsed.metadata.code_hash && currentMetaHash === (parsed.metadata.meta_hash || '')) {
     return { status: 'unchanged', message: `${relPath} has no changes to push` };
@@ -534,7 +531,7 @@ async function pushSingleFileNow(
   try {
     const api = new TrmmApi(apiUrl, apiKey);
     const current = await api.downloadScript(existingId);
-    if (sha256(normalizeApiCode(current.code, parsed.metadata.shell)) !== parsed.metadata.code_hash
+    if (codeHash(normalizeApiCode(current.code, parsed.metadata.shell)) !== parsed.metadata.code_hash
         && options.staleStrategy === 'skip') {
       outputChannel.appendLine(`  ⏭️ Skipped (stale): ${relPath}`);
       return { status: 'stale', message: `${relPath} changed on the API since the last pull. Pull first.` };
@@ -672,7 +669,7 @@ export async function pushToApi(
       const parsed = tryParseMetadata(content, shell);
 
         if (parsed) {
-          const currentHash = sha256(parsed.code);
+          const currentHash = codeHash(parsed.code);
           const existingId = parsed.metadata.ids[hashUrl(apiUrl)];
           const storedHash = parsed.metadata.code_hash;
           const currentMetaHash = computeMetaHash(parsed.metadata);
@@ -718,7 +715,7 @@ export async function pushToApi(
           // Staleness check: compare API content hash with local code_hash
           try {
             const current = await api.downloadScript(existingId);
-            const apiHash = sha256(normalizeApiCode(current.code, parsed.metadata.shell));
+            const apiHash = codeHash(normalizeApiCode(current.code, parsed.metadata.shell));
             if (apiHash !== parsed.metadata.code_hash) {
               outputChannel.verbose(`  ⚠️ Stale: ${relPath} changed on API since last pull`);
               if ((staleStrategy ?? 'skip') === 'skip') {
@@ -885,7 +882,7 @@ export async function pushToApi(
             syntax: '',
             favorite: false,
             hidden: false,
-            code_hash: sha256(rawContent),
+            code_hash: codeHash(rawContent),
             ids: { [hashUrl(apiUrl)]: created.id },
           };
           newMeta.meta_hash = computeMetaHash(newMeta);
@@ -1059,7 +1056,7 @@ async function pushSnippets(
       }
 
       const code = parsed ? parsed.code : content.trimEnd();
-      const currentHash = sha256(code);
+      const currentHash = codeHash(code);
       const name = parsed?.metadata.name || path.basename(filePath, path.extname(filePath));
       const existingId = parsed?.metadata.ids[h];
       if (existingId !== undefined && currentHash === parsed!.metadata.code_hash) {
@@ -1082,7 +1079,7 @@ async function pushSnippets(
       if (existingId !== undefined) {
         apiSnippets ??= await api.fetchSnippets();
         const current = apiSnippets.find(sn => sn.id === existingId);
-        if (current && sha256(current.code.trimEnd()) !== parsed!.metadata.code_hash && (staleStrategy ?? 'skip') === 'skip') {
+        if (current && codeHash(current.code.trimEnd()) !== parsed!.metadata.code_hash && (staleStrategy ?? 'skip') === 'skip') {
           result.errors.push(`Skipped update of ${relPath}: API has changed (stale). Run pull first.`);
           result.skipped++;
           continue;

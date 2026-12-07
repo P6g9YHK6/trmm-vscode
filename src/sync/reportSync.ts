@@ -1,6 +1,7 @@
 import * as fs from 'fs';
 import * as path from 'path';
 import { sha256, hashUrl } from './hash';
+import { readText } from '../utils/text';
 import { sanitizeName, PathAllocator } from '../utils/pathBuilder';
 import { Logger, toErrorMessage } from '../logger';
 import { TrmmApi, ReportTemplate, ReportPayload, ReportTemplateType } from '../api/trmmApi';
@@ -32,11 +33,7 @@ function ensureDir(dir: string): void {
 }
 
 function readFile(p: string): string | null {
-  try {
-    return fs.readFileSync(p, 'utf-8');
-  } catch {
-    return null;
-  }
+  return readText(p);
 }
 
 function writeFile(p: string, content: string): void {
@@ -64,7 +61,8 @@ function removeEmptyDirs(dir: string): void {
 }
 
 export function computeReportHash(template_md: string, template_css: string, template_variables: string): string {
-  return sha256(template_md + '|||' + template_css + '|||' + template_variables);
+  const lf = (t: string) => t.replace(/\r\n/g, '\n');
+  return sha256(lf(template_md) + '|||' + lf(template_css) + '|||' + lf(template_variables));
 }
 
 export function computeReportMetaHash(meta: Pick<ReportMeta, 'name' | 'type' | 'depends_on' | 'template_html'>): string {
