@@ -582,6 +582,7 @@ export async function pushToApi(
   enableScripts?: boolean,
   enableReports?: boolean,
   enableGitHistory?: boolean,
+  stripMetadata: boolean = getConfig().stripMetadata !== false,
 ): Promise<SyncResult> {
   const result: SyncResult = { pulled: 0, pushed: 0, created: 0, deleted: 0, skipped: 0, errors: [] };
   const api = new TrmmApi(apiUrl, apiKey);
@@ -694,7 +695,7 @@ export async function pushToApi(
         }
 
         if (existingId !== undefined) {
-          const scriptBody = getConfig().stripMetadata !== false ? parsed.code : content;
+          const scriptBody = stripMetadata ? parsed.code : content;
           const payload = {
             name: parsed.metadata.name,
             description: parsed.metadata.description,
@@ -803,7 +804,7 @@ export async function pushToApi(
             }
           }
         } else {
-          const scriptBody = getConfig().stripMetadata !== false ? parsed.code : content;
+          const scriptBody = stripMetadata ? parsed.code : content;
           const payload = {
             name: parsed.metadata.name,
             description: parsed.metadata.description,

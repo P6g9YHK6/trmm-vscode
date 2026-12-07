@@ -125,4 +125,43 @@ describe('parseArgs', () => {
     parseArgs();
     expect(exit).toHaveBeenCalledWith(1);
   });
+
+  it('honours -p for paranoid mode', async () => {
+    process.argv = ['node', 'cli.ts', 'push', '-u', 'https://a.com', '-k', 'k', '-d', '/f', '-p', '1'];
+    const { parseArgs } = await import('../cli');
+    expect(parseArgs().paranoid).toBe(1);
+  });
+
+  it('treats -v and --verbose as switches that do not eat the next flag', async () => {
+    process.argv = ['node', 'cli.ts', 'pull', '-v', '-u', 'https://a.com', '--verbose', '-k', 'k', '-d', '/f'];
+    const { parseArgs } = await import('../cli');
+    const opts = parseArgs();
+    expect(opts.verbose).toBe(true);
+    expect(opts.apiUrl).toBe('https://a.com');
+    expect(opts.apiKey).toBe('k');
+  });
+
+  it('accepts boolean flags with or without a value', async () => {
+    process.argv = ['node', 'cli.ts', 'pull', '--enable-git-history', '--enable-reports', 'false', '-d', '/f'];
+    const { parseArgs } = await import('../cli');
+    const opts = parseArgs();
+    expect(opts.enableGitHistory).toBe(true);
+    expect(opts.enableReports).toBe(false);
+    expect(opts.syncFolder).toBe('/f');
+  });
+
+  it('defaults git history to off and reads TRMM_GIT_URL', async () => {
+    process.env.TRMM_GIT_URL = 'https://github.com/a/b.git';
+    process.argv = ['node', 'cli.ts', 'import', '-d', '/f'];
+    const { parseArgs } = await import('../cli');
+    const opts = parseArgs();
+    expect(opts.enableGitHistory).toBe(false);
+    expect(opts.gitUrl).toBe('https://github.com/a/b.git');
+  });
+
+  it('parses --strip-metadata=false', async () => {
+    process.argv = ['node', 'cli.ts', 'push', '-u', 'https://a.com', '-k', 'k', '-d', '/f', '--strip-metadata=false'];
+    const { parseArgs } = await import('../cli');
+    expect(parseArgs().stripMetadata).toBe(false);
+  });
 });

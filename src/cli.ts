@@ -53,37 +53,66 @@ export function parseArgs(): CliOptions {
     process.exit(1);
   }
 
+  // Flags that may be given without a value (--verbose, --enable-reports) mean "true"
+  const BOOL_FLAGS = new Set([
+    'verbose', 'v', 'enable-scripts', 'enable-reports', 'enable-pull', 'enable-push',
+    'enable-git-history', 'strip-metadata',
+  ]);
+  const SHORT: Record<string, string> = {
+    u: 'api-url', k: 'api-key', d: 'sync-folder', c: 'conflict', p: 'paranoid', v: 'verbose', g: 'git-url',
+  };
+
   const parsed: Record<string, string> = {};
   for (let i = 1; i < args.length; i++) {
     const arg = args[i];
+    let key: string;
+    let val: string | undefined;
     if (arg.startsWith('--')) {
       const eqIdx = arg.indexOf('=');
-      const key = eqIdx !== -1 ? arg.slice(2, eqIdx) : arg.slice(2);
-      const val = eqIdx !== -1 ? arg.slice(eqIdx + 1) : args[++i];
-      if (val) parsed[key] = val;
+      key = eqIdx !== -1 ? arg.slice(2, eqIdx) : arg.slice(2);
+      if (eqIdx !== -1) val = arg.slice(eqIdx + 1);
     } else if (arg.startsWith('-') && arg.length === 2) {
-      const key = arg[1];
-      const val = args[++i];
-      if (val) parsed[key] = val;
+      key = SHORT[arg[1]] ?? arg[1];
+    } else {
+      console.error(`Unexpected argument: ${arg}`);
+      process.exit(1);
+      continue;
     }
+    if (val === undefined) {
+      const next = args[i + 1];
+      if (BOOL_FLAGS.has(key) && (next === undefined || !/^(true|false)$/.test(next))) {
+        val = 'true';
+      } else {
+        val = next;
+        i++;
+      }
+    }
+    if (val !== undefined) parsed[key] = val;
+  }
+
+  const paranoidRaw = parsed['paranoid'] ?? process.env.TRMM_PARANOID;
+  const paranoid = paranoidRaw ? parseInt(paranoidRaw, 10) : 0;
+  if (Number.isNaN(paranoid) || paranoid < 0) {
+    console.error(`Invalid --paranoid value: ${paranoidRaw}`);
+    process.exit(1);
   }
 
   return {
     command,
-    apiUrl: parsed['api-url'] || parsed['u'] || process.env.TRMM_API_URL || '',
-    apiKey: parsed['api-key'] || parsed['k'] || process.env.TRMM_API_KEY || '',
-    syncFolder: parsed['sync-folder'] || parsed['d'] || process.env.TRMM_SYNC_FOLDER || '',
-    conflict: (parsed['conflict'] || parsed['c'] || 'api') as 'local' | 'api' | 'ask',
-    paranoid: parsed['paranoid'] ? parseInt(parsed['paranoid'], 10) : (process.env.TRMM_PARANOID ? parseInt(process.env.TRMM_PARANOID, 10) : 0),
-    verbose: parsed['verbose'] === 'true' || process.env.TRMM_VERBOSE === 'true' || false,
+    apiUrl: parsed['api-url'] || process.env.TRMM_API_URL || '',
+    apiKey: parsed['api-key'] || process.env.TRMM_API_KEY || '',
+    syncFolder: parsed['sync-folder'] || process.env.TRMM_SYNC_FOLDER || '',
+    conflict: (parsed['conflict'] || 'api') as 'local' | 'api' | 'ask',
+    paranoid,
+    verbose: (parsed['verbose'] ?? process.env.TRMM_VERBOSE) === 'true',
     enableScripts: parsed['enable-scripts'] !== 'false',
     enableReports: parsed['enable-reports'] !== 'false',
     enablePull: parsed['enable-pull'] !== 'false',
     enablePush: parsed['enable-push'] !== 'false',
-    enableGitHistory: parsed['enable-git-history'] === 'true' || process.env.TRMM_GIT_HISTORY === 'true',
+    enableGitHistory: (parsed['enable-git-history'] ?? process.env.TRMM_GIT_HISTORY) === 'true',
     staleStrategy: (parsed['stale-strategy'] || 'skip') as 'skip' | 'overwrite',
     stripMetadata: parsed['strip-metadata'] !== 'false',
-    gitUrl: parsed['git-url'] || parsed['g'] || '',
+    gitUrl: parsed['git-url'] || process.env.TRMM_GIT_URL || '',
     gitPath: parsed['git-path'] || '',
     paranoidAuto: (parsed['paranoid-auto'] || '') as '' | 'y' | 'n',
   };
@@ -107,18 +136,18 @@ function printHelp() {
    -k, --api-key <key>           TRMM API key (env: TRMM_API_KEY)
    -d, --sync-folder <path>      Local sync folder (env: TRMM_SYNC_FOLDER)
    -c, --conflict <strategy>     Conflict: local | api (default: api)
-    -p, --paranoid <n>            Paranoid mode: 0=off, 1=confirm all, 2=skip first (env: TRMM_PARANOID)
-    --paranoid-auto <y|n>         Auto-answer paranoid prompts without stdin (for scripting)
-    -v, --verbose                 Verbose output (env: TRMM_VERBOSE)
+   -p, --paranoid <n>            Paranoid mode: 0=off, 1=confirm all, N=confirm from the Nth change (env: TRMM_PARANOID)
+   --paranoid-auto <y|n>         Auto-answer paranoid prompts without stdin (for scripting)
+   -v, --verbose                 Verbose output (env: TRMM_VERBOSE)
    --enable-scripts [bool]       Enable script/snippet sync (default: true)
    --enable-reports [bool]       Enable report template sync (default: true)
    --enable-pull [bool]          Allow pulling (default: true)
    --enable-push [bool]          Allow pushing (default: true)
-   --enable-git-history [bool]   Git history sync (default: true, env: TRMM_GIT_HISTORY)
+   --enable-git-history [bool]   Git history sync (default: false, env: TRMM_GIT_HISTORY)
    --stale-strategy <strategy>   skip | overwrite (default: skip)
    --strip-metadata [bool]       Strip metadata from body on push (default: true)
-   --git-url <url>               Git repo URL for import command (env: TRMM_GIT_URL)
-   -g, --git-path <path>         Subfolder within repo to import
+   -g, --git-url <url>           Git repo URL for import command (env: TRMM_GIT_URL)
+   --git-path <path>             Subfolder within repo to import
    --version                     Print version
    --help                        Print this help
 
@@ -157,10 +186,10 @@ async function main() {
   const enableReports = opts.enableReports;
   const enablePull = opts.enablePull;
   const enablePush = opts.enablePush;
-  const enableGitHistory = opts.enableGitHistory || process.env.TRMM_GIT_HISTORY === 'true';
+  const enableGitHistory = opts.enableGitHistory;
   const staleStrategy = opts.staleStrategy;
 
-  const logger = new ConsoleLogger();
+  const logger = new ConsoleLogger(opts.verbose);
 
   if (opts.command === 'import') {
     await runImport(opts, logger);
@@ -217,20 +246,20 @@ async function main() {
       process.exit(result.errors.length > 0 ? 3 : 0);
     } else if (opts.command === 'push') {
       if (!enablePush) { logger.appendLine('Push disabled'); process.exit(0); }
-      const result = await pushToApi(apiUrl, opts.apiKey, syncFolder, logger, strategy, undefined, confirmMutation, staleStrategy, enableScripts, enableReports, enableGitHistory);
+      const result = await pushToApi(apiUrl, opts.apiKey, syncFolder, logger, strategy, undefined, confirmMutation, staleStrategy, enableScripts, enableReports, enableGitHistory, opts.stripMetadata);
       process.exit(result.errors.length > 0 ? 3 : 0);
     } else if (opts.command === 'sync') {
       if (enablePull && enablePush) {
         logger.appendLine('\n--- Phase 1: Pull ---');
         const pullResult = await pullFromApi(apiUrl, opts.apiKey, syncFolder, logger, strategy, undefined, enableScripts, enableReports, enableGitHistory);
         logger.appendLine('\n--- Phase 2: Push ---');
-        const pushResult = await pushToApi(apiUrl, opts.apiKey, syncFolder, logger, strategy, undefined, confirmMutation, staleStrategy, enableScripts, enableReports, enableGitHistory);
+        const pushResult = await pushToApi(apiUrl, opts.apiKey, syncFolder, logger, strategy, undefined, confirmMutation, staleStrategy, enableScripts, enableReports, enableGitHistory, opts.stripMetadata);
         process.exit(pullResult.errors.length + pushResult.errors.length > 0 ? 3 : 0);
       } else if (enablePull) {
         const result = await pullFromApi(apiUrl, opts.apiKey, syncFolder, logger, strategy, undefined, enableScripts, enableReports, enableGitHistory);
         process.exit(result.errors.length > 0 ? 3 : 0);
       } else if (enablePush) {
-        const result = await pushToApi(apiUrl, opts.apiKey, syncFolder, logger, strategy, undefined, confirmMutation, staleStrategy, enableScripts, enableReports, enableGitHistory);
+        const result = await pushToApi(apiUrl, opts.apiKey, syncFolder, logger, strategy, undefined, confirmMutation, staleStrategy, enableScripts, enableReports, enableGitHistory, opts.stripMetadata);
         process.exit(result.errors.length > 0 ? 3 : 0);
       } else {
         logger.appendLine('Both pull and push are disabled');

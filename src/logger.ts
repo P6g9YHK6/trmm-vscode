@@ -8,11 +8,13 @@ export interface Logger {
 }
 
 export class ConsoleLogger implements Logger {
+  constructor(private readonly isVerbose = false) {}
+
   appendLine(value: string): void {
     console.log(value);
   }
   verbose(value: string): void {
-    console.log('[verbose]', value);
+    if (this.isVerbose) console.log('[verbose]', value);
   }
   show(): void {
     // no-op for CLI
