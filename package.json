@@ -197,8 +197,8 @@
         },
         "trmm.enableGitHistory": {
           "type": "boolean",
-          "default": true,
-          "description": "Store git history as a script on the API, enabling full history sync between machines (experimental)"
+          "default": false,
+          "description": "Store the sync folder's git history on the API as a hidden script (git bundle), so other machines can fast-forward to it (experimental)"
         },
         "trmm.staleStrategy": {
           "type": "string",

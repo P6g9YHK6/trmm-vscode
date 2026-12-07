@@ -74,7 +74,7 @@ The extension registers a custom source control provider that shows added, modif
 | `trmm.defaultShell` | `powershell` | Default shell for new scripts |
 | `trmm.enableScripts` | `true` | Enable script/snippet sync |
 | `trmm.enableReports` | `true` | Enable report template sync |
-| `trmm.enableGitHistory` | `true` | Sync git history across machines via API |
+| `trmm.enableGitHistory` | `false` | Share the sync folder git history between machines through the API (git bundle, fast-forward only) |
 | `trmm.staleStrategy` | `skip` | What to do when API changed since last pull |
 | `trmm.stripMetadata` | `true` | Strip metadata block from body on push |
 | `trmm.verboseLogging` | `false` | Detailed debug logging |
@@ -127,7 +127,7 @@ The `trmm-sync` CLI handles the same sync operations for cron, CI/CD, or headles
 | `-v, --verbose` | `TRMM_VERBOSE` | Verbose output |
 | `--enable-scripts` | — | Script sync on/off (default: true) |
 | `--enable-reports` | — | Report sync on/off (default: true) |
-| `--enable-git-history` | `TRMM_GIT_HISTORY` | Git history sync on/off (default: true) |
+| `--enable-git-history` | `TRMM_GIT_HISTORY` | Git history sync on/off (default: false) |
 | `--stale-strategy` | — | `skip` or `overwrite` (default: `skip`) |
 | `--strip-metadata` | — | Strip metadata on push (default: true) |
 | `--git-url, -g` | `TRMM_GIT_URL` | Git repo URL for import |
