@@ -105,10 +105,22 @@ export async function activate(context: vscode.ExtensionContext) {
       if (confirmed !== 'Reset') { return; }
 
       // Every setting the extension contributes, so the list can't drift from package.json
-      const cfg = vscode.workspace.getConfiguration('trmm');
+      // Clear each setting in every scope it is set in: user, workspace and folders
       const properties = context.extension.packageJSON?.contributes?.configuration?.properties ?? {};
-      for (const fullKey of Object.keys(properties)) {
-        await cfg.update(fullKey.replace(/^trmm\./, ''), undefined, vscode.ConfigurationTarget.Global);
+      const keys = Object.keys(properties).map(k => k.replace(/^trmm\./, ''));
+      const cfg = vscode.workspace.getConfiguration('trmm');
+      for (const key of keys) {
+        const where = cfg.inspect(key);
+        if (where?.globalValue !== undefined) await cfg.update(key, undefined, vscode.ConfigurationTarget.Global);
+        if (where?.workspaceValue !== undefined) await cfg.update(key, undefined, vscode.ConfigurationTarget.Workspace);
+      }
+      for (const folder of vscode.workspace.workspaceFolders ?? []) {
+        const folderCfg = vscode.workspace.getConfiguration('trmm', folder.uri);
+        for (const key of keys) {
+          if (folderCfg.inspect(key)?.workspaceFolderValue !== undefined) {
+            await folderCfg.update(key, undefined, vscode.ConfigurationTarget.WorkspaceFolder);
+          }
+        }
       }
       await context.secrets.delete('trmm.apiKey');
       clearSecretApiKey();

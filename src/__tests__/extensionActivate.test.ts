@@ -1,14 +1,19 @@
 import { describe, it, expect, vi } from 'vitest';
 
-const h = vi.hoisted(() => ({ commands: [] as string[], views: [] as string[], handlers: {} as Record<string, () => Promise<void>>, updates: [] as string[] }));
+const h = vi.hoisted(() => ({ commands: [] as string[], views: [] as string[], handlers: {} as Record<string, () => Promise<void>>, updates: [] as string[], set: {} as Record<string, { globalValue?: unknown; workspaceValue?: unknown; workspaceFolderValue?: unknown }> }));
 
 vi.mock('vscode', () => {
   const disposable = { dispose() {} };
   return {
-    ConfigurationTarget: { Global: 1 },
+    ConfigurationTarget: { Global: 1, Workspace: 2, WorkspaceFolder: 3 },
     StatusBarAlignment: { Left: 1 },
     workspace: {
-      getConfiguration: () => ({ get: (_k: string, d: unknown) => d, update: async (k: string) => { h.updates.push(k); } }),
+      getConfiguration: (_s: string, scope?: unknown) => ({
+        get: (_k: string, d: unknown) => d,
+        inspect: (k: string) => h.set[k] ?? {},
+        update: async (k: string, _v: unknown, target: number) => { h.updates.push(`${scope ? 'folder:' : ''}${k}@${target}`); },
+      }),
+      get workspaceFolders() { return [{ uri: { fsPath: '/ws' } }]; },
       onDidSaveTextDocument: () => disposable,
     },
     window: {
@@ -57,9 +62,13 @@ describe('activate', () => {
     };
     await activate(context);
     h.updates.length = 0;
-    await h.handlers['trmm.resetSettings']();
     const contributed = Object.keys((pkg as any).contributes.configuration.properties).map(k => k.replace('trmm.', ''));
-    expect(h.updates.sort()).toEqual(contributed.sort());
+    for (const k of contributed) h.set[k] = { globalValue: 1 };
+    h.set.syncFolder = { globalValue: '/a', workspaceValue: '/b', workspaceFolderValue: '/c' };
+    await h.handlers['trmm.resetSettings']();
+    expect(h.updates).toEqual(expect.arrayContaining(contributed.map(k => `${k}@1`)));
+    expect(h.updates).toContain('syncFolder@2');
+    expect(h.updates).toContain('folder:syncFolder@3');
     expect(deleted).toEqual(['trmm.apiKey']);
     expect((pkg as any).contributes.commands.map((c: any) => c.command)).toContain('trmm.resetSettings');
   });
