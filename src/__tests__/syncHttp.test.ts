@@ -153,7 +153,7 @@ describe('paranoid mode across phases', () => {
     };
     await push(d, { confirm, reports: true });
     expect(srv.scripts).toHaveLength(1);
-    expect(asked).toEqual(['create snippet: snippets/NewSnip.ps1', 'create report: Draft']);
+    expect(asked).toEqual([`create snippet: ${path.join('snippets', 'NewSnip.ps1')}`, 'create report: Draft']);
     expect(srv.snippets).toHaveLength(0);
     expect(srv.reports).toHaveLength(0);
   });
