@@ -199,7 +199,10 @@ export function parseMetadata(content: string, shell: string): { code: string; m
   const endIdx = content.indexOf(endLine, metaStart);
   if (endIdx === -1) return null;
 
-  const code = content.substring(0, beginIdx).trimEnd();
+  const before = content.substring(0, beginIdx).trimEnd();
+  // Anything typed below the block is still code; it moves above the block on the next write
+  const after = content.substring(endIdx + endLine.length).trim();
+  const code = after ? `${before}\n\n${after}` : before;
   const metaBlock = content.substring(metaStart, endIdx);
 
   const lines = metaBlock.split('\n');

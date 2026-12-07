@@ -550,3 +550,14 @@ describe('legacy unescaped backslashes', () => {
     expect(computeMetaHash(parsed.metadata)).toBe(metaHash);
   });
 });
+
+describe('code after the metadata block', () => {
+  it('keeps code written below the END marker', async () => {
+    const { parseMetadata, buildFileContent } = await import('../sync/metadata');
+    const content = '# --- TRMM METADATA BEGIN ---\n# name: A\n# --- TRMM METADATA END ---\nWrite-Host below\n';
+    const parsed = parseMetadata('Write-Host above\n\n' + content, 'powershell')!;
+    expect(parsed.code).toBe('Write-Host above\n\nWrite-Host below');
+    const again = parseMetadata(buildFileContent(parsed.code, parsed.metadata), 'powershell')!;
+    expect(again.code).toBe(parsed.code);
+  });
+});
