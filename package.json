@@ -271,6 +271,6 @@
     "vitest": "^4.1.8"
   },
   "dependencies": {
-    "axios": "^1.6.0"
+    "axios": "^1.21.1"
   }
 }
