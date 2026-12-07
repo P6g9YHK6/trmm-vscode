@@ -345,3 +345,37 @@ describe('pull over an unparsable file', () => {
     expect(fs.readFileSync(fileA(), 'utf8')).toContain('Write-Host mine');
   });
 });
+
+describe('API URL changes', () => {
+  it('treats a trailing slash as the same server', async () => {
+    const api = fakeApi([script()]);
+    await pull();
+    edit(fileA(), 'Write-Host 1', 'Write-Host 2');
+    const r = await pushToApi(API + '/', 'k', dir, log, 'api', undefined, undefined, 'skip', true, false, false);
+    expect(r.created).toBe(0);
+    expect(r.pushed).toBe(1);
+    expect(api.scripts).toHaveLength(1);
+  });
+
+  it('refuses to push to a different API until pulled', async () => {
+    const api = fakeApi([script()]);
+    await pull();
+    edit(fileA(), 'Write-Host 1', 'Write-Host 2');
+    const r = await pushToApi('https://other.example.com', 'k', dir, log, 'api', undefined, undefined, 'skip', true, false, false);
+    expect(r.created).toBe(0);
+    expect(r.errors.join()).toMatch(/different API/);
+    expect(api.scripts).toHaveLength(1);
+  });
+
+  it('refuses per file when an old manifest has no API recorded', async () => {
+    const api = fakeApi([script()]);
+    await pull();
+    const mp = path.join(dir, '.trmm-manifest.json');
+    const m = JSON.parse(fs.readFileSync(mp, 'utf8'));
+    delete m.api;
+    fs.writeFileSync(mp, JSON.stringify(m));
+    const r = await pushToApi('https://other.example.com', 'k', dir, log, 'api', undefined, undefined, 'skip', true, false, false);
+    expect(r.created).toBe(0);
+    expect(api.scripts).toHaveLength(1);
+  });
+});

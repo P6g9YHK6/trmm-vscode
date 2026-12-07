@@ -27,6 +27,8 @@ export interface SyncManifestEntry {
 
 export interface SyncManifest {
   version: number;
+  // hashUrl of the API the ids belong to; missing in manifests written by older versions
+  api?: string;
   files: Record<string, SyncManifestEntry>;
 }
 
@@ -61,7 +63,7 @@ function saveManifest(syncFolder: string, manifest: SyncManifest): void {
 }
 
 function rebuildManifestFromDisk(syncFolder: string, apiUrl: string): SyncManifest {
-  const manifest: SyncManifest = { version: 1, files: {} };
+  const manifest: SyncManifest = { version: 1, api: hashUrl(apiUrl), files: {} };
   for (const subdir of ['scripts', 'snippets']) {
     const dir = path.join(syncFolder, subdir);
     if (!fs.existsSync(dir)) continue;
@@ -522,6 +524,11 @@ export async function pushToApi(
   }
 
   let manifest = loadManifest(syncFolder);
+  if (manifestHealth === 'ok' && manifest.api && manifest.api !== hashUrl(apiUrl)) {
+    result.errors.push('This sync folder was last synced with a different API URL. Run pull first so ids are matched, otherwise every script would be created again.');
+    outputChannel.appendLine(`  ❌ ${result.errors[0]}`);
+    return result;
+  }
   if (manifestHealth !== 'ok') {
     manifest = rebuildManifestFromDisk(syncFolder, apiUrl);
     saveManifest(syncFolder, manifest);
@@ -587,6 +594,14 @@ export async function pushToApi(
             result.skipped++;
             continue;
           }
+
+        if (existingId === undefined && manifest.files[relPath]?.type === 'script' && Object.keys(parsed.metadata.ids).length > 0) {
+          // Tracked in the manifest but no id for this API: the URL changed since the last pull
+          result.errors.push(`Skipped ${relPath}: it has no id for ${apiUrl} yet. Run pull first to avoid creating a duplicate.`);
+          outputChannel.appendLine(`  ⏭️ Skipped (no id for this API, pull first): ${relPath}`);
+          result.skipped++;
+          continue;
+        }
 
         if (existingId !== undefined) {
           const scriptBody = getConfig().stripMetadata !== false ? parsed.code : content;

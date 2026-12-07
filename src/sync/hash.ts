@@ -5,5 +5,6 @@ export function sha256(content: string): string {
 }
 
 export function hashUrl(url: string): string {
-  return sha256(url).slice(0, 8);
+  // Trailing slashes don't make it a different server
+  return sha256(url.replace(/\/+$/, '')).slice(0, 8);
 }
