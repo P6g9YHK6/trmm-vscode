@@ -820,8 +820,10 @@ export async function pushToApi(
       }
     }
     const reportManifestNew = scanReportManifest(syncFolder, apiUrl);
+    const liveReportIds = new Set(Object.values(reportManifestNew).map(e => e.id));
     for (const [relPath, entry] of Object.entries(reportManifestOld)) {
-      if (!reportManifestNew[relPath]) {
+      // A meta.json that still exists but can't be read is a local problem, not a delete
+      if (!liveReportIds.has(entry.id) && !fs.existsSync(path.join(syncFolder, relPath))) {
         const deleted = await deleteReportFromApi(apiUrl, apiKey, entry.id, outputChannel, confirmMutation);
         if (deleted) result.deleted++;
       }

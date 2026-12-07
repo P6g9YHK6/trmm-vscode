@@ -233,3 +233,34 @@ describe('push deletes', () => {
     expect(api.calls.some(c => c.m === 'DELETE' && c.url === '/scripts/1/')).toBe(true);
   });
 });
+
+describe('report push deletes', () => {
+  const report = () => ({
+    id: 7, name: 'Monthly', template_md: 'md', template_css: '', template_variables: '',
+    type: 'markdown', depends_on: [], template_html: null,
+  });
+
+  it('does not delete a report when its folder was renamed locally', async () => {
+    const api = fakeApi([], [], [report()]);
+    await pull('api', undefined, true);
+    fs.renameSync(path.join(dir, 'reports', 'Monthly'), path.join(dir, 'reports', 'Renamed'));
+    await push('skip', true);
+    expect(api.calls.filter(c => c.m === 'DELETE')).toHaveLength(0);
+  });
+
+  it('does not delete a report whose meta.json is corrupted', async () => {
+    const api = fakeApi([], [], [report()]);
+    await pull('api', undefined, true);
+    fs.writeFileSync(path.join(dir, 'reports', 'Monthly', 'meta.json'), '{ broken');
+    await push('skip', true);
+    expect(api.calls.filter(c => c.m === 'DELETE')).toHaveLength(0);
+  });
+
+  it('deletes a report whose folder was removed', async () => {
+    const api = fakeApi([], [], [report()]);
+    await pull('api', undefined, true);
+    fs.rmSync(path.join(dir, 'reports', 'Monthly'), { recursive: true });
+    await push('skip', true);
+    expect(api.calls.some(c => c.m === 'DELETE' && c.url === '/reporting/templates/7/')).toBe(true);
+  });
+});
