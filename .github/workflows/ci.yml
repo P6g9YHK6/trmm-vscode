@@ -24,6 +24,10 @@ jobs:
       matrix:
         os: [ubuntu-latest, windows-latest, macos-latest]
         node-version: [20, 22]
+        # macOS runners are scarce and Node 20 is covered on the other two
+        exclude:
+          - os: macos-latest
+            node-version: 20
 
     steps:
       - uses: actions/checkout@v5
