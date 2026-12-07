@@ -18,6 +18,7 @@ export interface ReportMeta {
   template_html: number | null;
   ids: Record<string, number>;
   code_hash: string;
+  meta_hash?: string;
 }
 
 export interface ReportContent {
@@ -64,6 +65,10 @@ function removeEmptyDirs(dir: string): void {
 
 export function computeReportHash(template_md: string, template_css: string, template_variables: string): string {
   return sha256(template_md + '|||' + template_css + '|||' + template_variables);
+}
+
+export function computeReportMetaHash(meta: Pick<ReportMeta, 'name' | 'type' | 'depends_on' | 'template_html'>): string {
+  return sha256(JSON.stringify([meta.name, meta.type, meta.depends_on || [], meta.template_html ?? null]));
 }
 
 export function buildReportFolder(syncFolder: string, name: string): string {
@@ -169,6 +174,7 @@ export async function pullReportsFromApi(
           const existing: ReportMeta = JSON.parse(existingMeta);
           if (existing.code_hash === currentHash) {
             existing.ids[hashUrl(apiUrl)] = r.id;
+            if (!existing.meta_hash) existing.meta_hash = computeReportMetaHash(existing);
             writeFile(metaFile, JSON.stringify(existing, null, 2));
             result.skipped++;
             continue;
@@ -184,6 +190,7 @@ export async function pullReportsFromApi(
         ids: { [hashUrl(apiUrl)]: r.id },
         code_hash: currentHash,
       };
+      meta.meta_hash = computeReportMetaHash(meta);
 
       writeReportFiles(reportFolder, meta, content);
       outputChannel.appendLine(`  📄 ${r.name} (${r.type})`);
@@ -265,7 +272,9 @@ export async function pushReportsToApi(
     const { meta, content } = parsed;
     const currentHash = computeReportHash(content.template_md, content.template_css, content.template_variables);
 
-    if (currentHash === meta.code_hash) {
+    // Reports pulled before meta_hash existed count as unchanged metadata
+    const metaChanged = !!meta.meta_hash && computeReportMetaHash(meta) !== meta.meta_hash;
+    if (currentHash === meta.code_hash && !metaChanged) {
       result.skipped++;
       continue;
     }
@@ -309,6 +318,7 @@ export async function pushReportsToApi(
       try {
         await api.updateReportTemplate(existingId, payload);
         meta.code_hash = currentHash;
+        meta.meta_hash = computeReportMetaHash(meta);
         writeReportFiles(reportFolder, meta, content);
         result.pushed++;
         outputChannel.appendLine(`  📤 Updated: reports/${entry.name}`);
@@ -337,6 +347,7 @@ export async function pushReportsToApi(
         const created = await api.createReportTemplate(payload);
         meta.ids[hashUrl(apiUrl)] = created.id;
         meta.code_hash = currentHash;
+        meta.meta_hash = computeReportMetaHash(meta);
         writeReportFiles(reportFolder, meta, content);
         result.created++;
         outputChannel.appendLine(`  ✅ Created: reports/${entry.name} (ID: ${created.id})`);

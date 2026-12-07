@@ -264,3 +264,20 @@ describe('report push deletes', () => {
     expect(api.calls.some(c => c.m === 'DELETE' && c.url === '/reporting/templates/7/')).toBe(true);
   });
 });
+
+describe('report metadata push', () => {
+  it('pushes a name change made in meta.json', async () => {
+    const api = fakeApi([], [], [{
+      id: 7, name: 'Monthly', template_md: 'md', template_css: '', template_variables: '',
+      type: 'markdown', depends_on: [], template_html: null,
+    }]);
+    await pull('api', undefined, true);
+    const mp = path.join(dir, 'reports', 'Monthly', 'meta.json');
+    const meta = JSON.parse(fs.readFileSync(mp, 'utf8'));
+    meta.name = 'Monthly Summary';
+    fs.writeFileSync(mp, JSON.stringify(meta));
+    const r = await push('skip', true);
+    expect(r.pushed).toBe(1);
+    expect(api.reports[0].name).toBe('Monthly Summary');
+  });
+});
