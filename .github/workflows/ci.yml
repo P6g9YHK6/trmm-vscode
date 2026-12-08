@@ -1,7 +1,6 @@
 name: CI/CD
 
 env:
-  FORCE_JAVASCRIPT_ACTIONS_TO_NODE24: true
   PUBLISH_VSCE: true
   PUBLISH_OVSX: true
 
@@ -14,24 +13,29 @@ on:
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: true
+  # Never cancel main: a cancelled run could stop halfway through publishing
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
+
+permissions:
+  contents: read
 
 jobs:
   check:
     runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
     strategy:
       fail-fast: false
       matrix:
         # macOS disabled for now: runners never get assigned on this account
         # os: [ubuntu-latest, windows-latest, macos-latest]
         os: [ubuntu-latest, windows-latest]
-        node-version: [20, 22]
+        node-version: [20, 22, 24]
 
     steps:
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@v7
 
       - name: Use Node.js ${{ matrix.node-version }}
-        uses: actions/setup-node@v5
+        uses: actions/setup-node@v7
         with:
           node-version: ${{ matrix.node-version }}
           cache: 'npm'
@@ -47,8 +51,27 @@ jobs:
       - name: Test
         run: npm test -- --coverage
 
+  audit:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: '22'
+
+      # Only what ships in the VSIX; dev dependency advisories go through Dependabot
+      - name: npm audit (runtime dependencies)
+        run: npm audit --omit=dev --audit-level=high
+
+      - name: actionlint
+        run: docker run --rm -v "$PWD:/repo" -w /repo rhysd/actionlint:1.7.12 -color
+
   integration:
     runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
     strategy:
       fail-fast: false
       matrix:
@@ -57,9 +80,9 @@ jobs:
         os: [ubuntu-latest, windows-latest]
 
     steps:
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@v7
 
-      - uses: actions/setup-node@v5
+      - uses: actions/setup-node@v7
         with:
           node-version: '22'
           cache: 'npm'
@@ -74,17 +97,18 @@ jobs:
         if: runner.os != 'Linux'
         run: npm run test:integration
 
+  # Runs on pull requests too, so packaging problems show up before main
   build:
-    if: github.ref == 'refs/heads/main' && github.event_name == 'push'
-    needs: [check, integration]
+    needs: [check, audit, integration]
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     outputs:
       version: ${{ steps.set-version.outputs.version }}
 
     steps:
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@v7
 
-      - uses: actions/setup-node@v5
+      - uses: actions/setup-node@v7
         with:
           node-version: '22'
           cache: 'npm'
@@ -93,13 +117,10 @@ jobs:
 
       - name: Set version
         id: set-version
+        if: github.ref == 'refs/heads/main' && github.event_name == 'push'
         run: |
           VER="0.${{ github.run_number }}.0"
-          npm version "$VER" --no-git-tag-version --allow-same-version 2>/dev/null || node -e "
-            const p = require('./package.json');
-            p.version = '$VER';
-            require('fs').writeFileSync('package.json', JSON.stringify(p, null, 2) + '\n');
-          "
+          npm version "$VER" --no-git-tag-version --allow-same-version
           echo "version=$VER" >> "$GITHUB_OUTPUT"
           echo "Bumped to $VER"
 
@@ -107,9 +128,9 @@ jobs:
         run: npm run compile
 
       - name: Package VSIX
-        run: npx @vscode/vsce package --out trmm-vscode.vsix
+        run: npx --yes @vscode/vsce@4 package --out trmm-vscode.vsix
 
-      - uses: actions/upload-artifact@v5
+      - uses: actions/upload-artifact@v7
         with:
           name: vsix
           path: trmm-vscode.vsix
@@ -119,30 +140,37 @@ jobs:
     if: github.ref == 'refs/heads/main' && github.event_name == 'push'
     needs: build
     runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      VER: ${{ needs.build.outputs.version }}
 
     steps:
-      - uses: actions/checkout@v5
-
-      - uses: actions/download-artifact@v5
+      - uses: actions/download-artifact@v8
         with:
           name: vsix
 
-      - uses: actions/setup-node@v5
+      - uses: actions/setup-node@v7
         with:
           node-version: '22'
-          cache: 'npm'
 
-      - run: npm ci
-
+      # Each step skips a version that is already there, so a failed run can be re-run
       - name: Publish to VS Marketplace
         if: env.PUBLISH_VSCE == 'true'
+        env:
+          VSCE_PAT: ${{ secrets.VSCE_PAT }}
         run: |
-          if [ -z "${{ secrets.VSCE_PAT }}" ]; then
+          if [ -z "$VSCE_PAT" ]; then
             echo "::error::VSCE_PAT secret is not set"
             exit 1
           fi
+          if npx --yes @vscode/vsce@4 show P6g9YHK6.trmm-vscode --json | node -e '
+            let s = ""; process.stdin.on("data", d => s += d).on("end", () =>
+              process.exit(JSON.parse(s).versions.some(v => v.version === process.env.VER) ? 0 : 1))'; then
+            echo "$VER is already on the VS Marketplace"
+            exit 0
+          fi
           for i in 1 2 3; do
-            if npx @vscode/vsce publish --packagePath trmm-vscode.vsix -p "${{ secrets.VSCE_PAT }}" 2>/tmp/vsce_err.txt; then
+            if npx --yes @vscode/vsce@4 publish --packagePath trmm-vscode.vsix 2>/tmp/vsce_err.txt; then
               echo "Published to VS Marketplace"
               exit 0
             fi
@@ -155,13 +183,19 @@ jobs:
 
       - name: Publish to OpenVSX
         if: env.PUBLISH_OVSX == 'true'
+        env:
+          OVSX_PAT: ${{ secrets.OPENVSX_TOKEN }}
         run: |
-          if [ -z "${{ secrets.OPENVSX_TOKEN }}" ]; then
+          if [ -z "$OVSX_PAT" ]; then
             echo "::error::OPENVSX_TOKEN secret is not set"
             exit 1
           fi
+          if curl -sf "https://open-vsx.org/api/P6g9YHK6/trmm-vscode/$VER" >/dev/null; then
+            echo "$VER is already on OpenVSX"
+            exit 0
+          fi
           for i in 1 2 3; do
-            if npx ovsx publish trmm-vscode.vsix -p "${{ secrets.OPENVSX_TOKEN }}" 2>/tmp/ovsx_err.txt; then
+            if npx --yes ovsx@1 publish trmm-vscode.vsix 2>/tmp/ovsx_err.txt; then
               echo "Published to OpenVSX"
               exit 0
             fi
@@ -174,17 +208,21 @@ jobs:
 
   release:
     if: github.ref == 'refs/heads/main' && github.event_name == 'push'
-    needs: build
+    # Only once the extension is actually out
+    needs: [build, publish]
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     permissions:
       contents: write
+    env:
+      VER: v${{ needs.build.outputs.version }}
 
     steps:
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@v7
         with:
           fetch-depth: 0
 
-      - uses: actions/download-artifact@v5
+      - uses: actions/download-artifact@v8
         with:
           name: vsix
 
@@ -199,7 +237,10 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          VER="v${{ needs.build.outputs.version }}"
+          if gh release view "$VER" >/dev/null 2>&1; then
+            echo "$VER already exists"
+            exit 0
+          fi
           gh release create "$VER" \
             --title "$VER" \
             --notes-file release-notes.md \
