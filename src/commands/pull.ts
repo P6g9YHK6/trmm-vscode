@@ -1,5 +1,4 @@
 import * as vscode from 'vscode';
-import * as path from 'path';
 import { getConfig, validateConfig, showConfigError } from '../utils/config';
 import { pullFromApi } from '../sync/syncEngine';
 import { makeConflictResolver } from './conflictResolver';

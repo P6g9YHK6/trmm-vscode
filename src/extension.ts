@@ -10,15 +10,12 @@ import { registerNewScriptCommand } from './commands/newScript';
 import { registerEditMetadataCommand } from './commands/editMetadata';
 import { registerOpenSyncFolderCommand } from './commands/openSyncFolder';
 import { registerImportFromGitCommand } from './commands/importFromGit';
-import { parseMetadata, buildFileContent, computeMetaHash } from './sync/metadata';
-import { sha256, hashUrl } from './sync/hash';
-import { inferShell, isScriptFile } from './utils/pathBuilder';
+import { isScriptFile } from './utils/pathBuilder';
+import { pushSingleFile, isInsideFolder } from './sync/syncEngine';
 import { TrmmApi } from './api/trmmApi';
 import { ScriptEditorProvider } from './views/ScriptEditorProvider';
 import { SnippetLinkProvider } from './providers/snippetLinkProvider';
-import { TrmmScmProvider } from './scmProvider';
 import { Logger, LogChannel, toErrorMessage } from './logger';
-import * as fs from 'fs';
 
 let outputChannel: Logger;
 
@@ -41,18 +38,6 @@ export async function activate(context: vscode.ExtensionContext) {
 
   outputChannel.appendLine('activated');
 
-  const setupDone = context.globalState.get<boolean>('trmm.setupCompleted', false);
-  const configErr = validateConfig(getConfig());
-  if (!setupDone || configErr) {
-    const choice = await vscode.window.showInformationMessage(
-      'TRMM extension needs configuration to sync scripts.',
-      'Set Up', 'Later'
-    );
-    if (choice === 'Set Up') {
-      await showSetupWizard(context);
-    }
-  }
-
   context.subscriptions.push(
     vscode.commands.registerCommand('trmm.setupWizard', () => showSetupWizard(context))
   );
@@ -67,7 +52,8 @@ export async function activate(context: vscode.ExtensionContext) {
   registerOpenSyncFolderCommand(context);
   registerImportFromGitCommand(context, outputChannel);
 
-  await registerGitPublishHook(context);
+  // Activating the git extension can take a while; nothing below depends on it
+  void registerGitPublishHook(context);
 
   context.subscriptions.push(
     vscode.commands.registerCommand('trmm.debugAuth', async () => {
@@ -105,8 +91,42 @@ export async function activate(context: vscode.ExtensionContext) {
   registerStatusBar(context);
 
   context.subscriptions.push(
-    vscode.commands.registerCommand('trmm.openEditor', () => {
-      vscode.commands.executeCommand('workbench.view.extension.trmm');
+    vscode.commands.registerCommand('trmm.openEditor', () =>
+      vscode.commands.executeCommand('workbench.view.extension.trmm'))
+  );
+
+  context.subscriptions.push(
+    vscode.commands.registerCommand('trmm.resetSettings', async () => {
+      const confirmed = await vscode.window.showWarningMessage(
+        'This will reset all TRMM settings to defaults and clear your API key. Continue?',
+        'Reset', 'Cancel'
+      );
+      if (confirmed !== 'Reset') { return; }
+
+      // Every setting the extension contributes, so the list can't drift from package.json
+      // Clear each setting in every scope it is set in: user, workspace and folders
+      const properties = context.extension.packageJSON?.contributes?.configuration?.properties ?? {};
+      const keys = Object.keys(properties).map(k => k.replace(/^trmm\./, ''));
+      const cfg = vscode.workspace.getConfiguration('trmm');
+      for (const key of keys) {
+        const where = cfg.inspect(key);
+        if (where?.globalValue !== undefined) await cfg.update(key, undefined, vscode.ConfigurationTarget.Global);
+        if (where?.workspaceValue !== undefined) await cfg.update(key, undefined, vscode.ConfigurationTarget.Workspace);
+      }
+      for (const folder of vscode.workspace.workspaceFolders ?? []) {
+        const folderCfg = vscode.workspace.getConfiguration('trmm', folder.uri);
+        for (const key of keys) {
+          if (folderCfg.inspect(key)?.workspaceFolderValue !== undefined) {
+            await folderCfg.update(key, undefined, vscode.ConfigurationTarget.WorkspaceFolder);
+          }
+        }
+      }
+      await context.secrets.delete('trmm.apiKey');
+      clearSecretApiKey();
+      await context.globalState.update('trmm.setupCompleted', false);
+      await context.globalState.update('trmm.lastSync', undefined);
+
+      vscode.window.showInformationMessage('TRMM settings have been reset.');
     })
   );
 
@@ -122,20 +142,14 @@ export async function activate(context: vscode.ExtensionContext) {
     )
   );
 
-  const scmProvider = new TrmmScmProvider(getConfig().syncFolder || '');
-  context.subscriptions.push(scmProvider);
-  scmProvider.refresh();
-
-  if (getConfig().syncFolder) {
-    const watcher = vscode.workspace.createFileSystemWatcher(
-      new vscode.RelativePattern(getConfig().syncFolder, '{scripts,snippets}/**')
-    );
-    watcher.onDidChange(() => scmProvider.refresh());
-    watcher.onDidCreate(() => scmProvider.refresh());
-    watcher.onDidDelete(() => scmProvider.refresh());
-    context.subscriptions.push(watcher);
+  // Not awaited: commands and views must be usable while the notification is open
+  const setupDone = context.globalState.get<boolean>('trmm.setupCompleted', false);
+  if (!setupDone || validateConfig(getConfig())) {
+    void vscode.window.showInformationMessage(
+      'TRMM extension needs configuration to sync scripts.',
+      'Set Up', 'Later'
+    ).then(choice => (choice === 'Set Up' ? showSetupWizard(context) : undefined));
   }
-
 }
 
 async function registerGitPublishHook(context: vscode.ExtensionContext) {
@@ -211,44 +225,14 @@ function registerAutoSave(context: vscode.ExtensionContext) {
   context.subscriptions.push(
     vscode.workspace.onDidSaveTextDocument(async (doc) => {
       const config = getConfig();
-      if (!config.autoPush) return;
+      if (!config.autoPush || !config.enablePush) return;
       if (!config.apiUrl || !config.apiKey || !config.syncFolder) return;
 
       const filePath = doc.uri.fsPath;
-      if (!filePath.startsWith(config.syncFolder)) return;
-
+      if (!isInsideFolder(path.join(config.syncFolder, 'scripts'), filePath)) return;
       if (!isScriptFile(filePath)) return;
 
       const relPath = path.relative(config.syncFolder, filePath);
-      const content = doc.getText();
-      const shell = inferShell(filePath);
-      const parsed = parseMetadata(content, shell);
-
-      if (!parsed) return;
-
-      const currentHash = sha256(parsed.code);
-      const existingId = parsed.metadata.ids[hashUrl(config.apiUrl)];
-
-      if (existingId === undefined) return;
-      const currentMetaHash = computeMetaHash(parsed.metadata);
-      if (currentHash === parsed.metadata.code_hash && currentMetaHash === (parsed.metadata.meta_hash || '')) return;
-
-      const payload = {
-        name: parsed.metadata.name,
-        description: parsed.metadata.description,
-        shell: parsed.metadata.shell,
-        category: parsed.metadata.category,
-        script_body: config.stripMetadata !== false ? parsed.code : content,
-        args: parsed.metadata.args,
-        env_vars: parsed.metadata.env_vars,
-        default_timeout: parsed.metadata.default_timeout,
-        run_as_user: parsed.metadata.run_as_user,
-        syntax: parsed.metadata.syntax,
-        favorite: parsed.metadata.favorite,
-        hidden: parsed.metadata.hidden,
-        supported_platforms: parsed.metadata.supported_platforms,
-      };
-
       if (config.paranoidMode === 1) {
         const ok = await vscode.window.showWarningMessage(
           `Paranoid Mode: auto-push update of ${relPath} to API?`,
@@ -261,15 +245,12 @@ function registerAutoSave(context: vscode.ExtensionContext) {
         }
       }
 
-      try {
-        const api = new TrmmApi(config.apiUrl, config.apiKey);
-        await api.updateScript(existingId, payload);
-        parsed.metadata.code_hash = currentHash;
-        parsed.metadata.meta_hash = currentMetaHash;
-        fs.writeFileSync(filePath, buildFileContent(parsed.code, parsed.metadata), 'utf-8');
-        outputChannel.appendLine(`pushed ${relPath}`);
-      } catch (e: unknown) {
-        outputChannel.appendLine(`push failed ${relPath}: ${toErrorMessage(e)}`);
+      const result = await pushSingleFile(config.apiUrl, config.apiKey, config.syncFolder, filePath, outputChannel, {
+        stripMetadata: config.stripMetadata !== false,
+        staleStrategy: config.staleStrategy,
+      });
+      if (result.status === 'stale' || result.status === 'error') {
+        vscode.window.showWarningMessage(`TRMM auto-push: ${result.message}`);
       }
     })
   );

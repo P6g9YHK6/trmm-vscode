@@ -18,9 +18,13 @@ concurrency:
 
 jobs:
   check:
-    runs-on: ubuntu-latest
+    runs-on: ${{ matrix.os }}
     strategy:
+      fail-fast: false
       matrix:
+        # macOS disabled for now: runners never get assigned on this account
+        # os: [ubuntu-latest, windows-latest, macos-latest]
+        os: [ubuntu-latest, windows-latest]
         node-version: [20, 22]
 
     steps:
@@ -43,9 +47,36 @@ jobs:
       - name: Test
         run: npm test -- --coverage
 
+  integration:
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        # macOS disabled for now: runners never get assigned on this account
+        # os: [ubuntu-latest, windows-latest, macos-latest]
+        os: [ubuntu-latest, windows-latest]
+
+    steps:
+      - uses: actions/checkout@v5
+
+      - uses: actions/setup-node@v5
+        with:
+          node-version: '22'
+          cache: 'npm'
+
+      - run: npm ci
+
+      - name: VS Code integration tests (Linux, virtual display)
+        if: runner.os == 'Linux'
+        run: xvfb-run -a npm run test:integration
+
+      - name: VS Code integration tests
+        if: runner.os != 'Linux'
+        run: npm run test:integration
+
   build:
     if: github.ref == 'refs/heads/main' && github.event_name == 'push'
-    needs: check
+    needs: [check, integration]
     runs-on: ubuntu-latest
     outputs:
       version: ${{ steps.set-version.outputs.version }}

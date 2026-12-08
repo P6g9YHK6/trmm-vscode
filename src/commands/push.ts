@@ -1,14 +1,9 @@
 import * as vscode from 'vscode';
 import * as path from 'path';
-import * as fs from 'fs';
 import { getConfig, validateConfig, showConfigError } from '../utils/config';
-import { pushToApi, ConfirmMutation } from '../sync/syncEngine';
-import { parseMetadata, buildFileContent } from '../sync/metadata';
-import { sha256, hashUrl } from '../sync/hash';
-import { TrmmApi } from '../api/trmmApi';
-import { inferShell } from '../utils/pathBuilder';
+import { pushToApi, pushSingleFile, ConfirmMutation } from '../sync/syncEngine';
 import { makeConflictResolver } from './conflictResolver';
-import { Logger, toErrorMessage } from '../logger';
+import { Logger } from '../logger';
 
 export function registerPushCommand(context: vscode.ExtensionContext, outputChannel: Logger) {
   context.subscriptions.push(
@@ -93,45 +88,16 @@ export function registerPushFileCommand(context: vscode.ExtensionContext, output
         await showConfigError(err);
         return;
       }
+      if (!config.enablePush) {
+        vscode.window.showWarningMessage('TRMM: Push is disabled (trmm.enablePush = false)');
+        return;
+      }
 
       const filePath = editor.document.uri.fsPath;
       const relPath = path.relative(config.syncFolder, filePath);
 
       outputChannel.show(true);
       outputChannel.appendLine(`\n🚀 Push file: ${relPath}`);
-
-      const content = editor.document.getText();
-      const shell = inferShell(filePath);
-      const parsed = parseMetadata(content, shell);
-
-      if (!parsed) {
-        vscode.window.showWarningMessage('No TRMM metadata found in this file. Use "TRMM: Push All" to create it on the API.');
-        return;
-      }
-
-      const currentHash = sha256(parsed.code);
-      const existingId = parsed.metadata.ids[hashUrl(config.apiUrl)];
-
-      if (existingId === undefined) {
-        vscode.window.showWarningMessage('No API ID for this instance. Use "TRMM: Push All" to create it.');
-        return;
-      }
-
-      const payload = {
-        name: parsed.metadata.name,
-        description: parsed.metadata.description,
-        shell: parsed.metadata.shell,
-        category: parsed.metadata.category,
-        script_body: config.stripMetadata !== false ? parsed.code : content,
-        args: parsed.metadata.args,
-        env_vars: parsed.metadata.env_vars,
-        default_timeout: parsed.metadata.default_timeout,
-        run_as_user: parsed.metadata.run_as_user,
-        syntax: parsed.metadata.syntax,
-        favorite: parsed.metadata.favorite,
-        hidden: parsed.metadata.hidden,
-        supported_platforms: parsed.metadata.supported_platforms,
-      };
 
       if (config.paranoidMode === 1) {
         const ok = await vscode.window.showWarningMessage(
@@ -145,20 +111,22 @@ export function registerPushFileCommand(context: vscode.ExtensionContext, output
         }
       }
 
-      try {
-        const api = new TrmmApi(config.apiUrl, config.apiKey);
-        await api.updateScript(existingId, payload);
-        parsed.metadata.code_hash = currentHash;
-        fs.writeFileSync(filePath, buildFileContent(parsed.code, parsed.metadata), 'utf-8');
-        outputChannel.appendLine(`  ✅ Pushed: ${relPath}`);
-        vscode.window.showInformationMessage(`TRMM: Pushed ${relPath}`);
-      } catch (e: unknown) {
-        const msg = toErrorMessage(e);
-        outputChannel.appendLine(`  ❌ ${msg}`);
-        vscode.window.showErrorMessage(`Failed to push: ${msg}`);
+      // Push what is on disk, so unsaved edits are saved first
+      if (editor.document.isDirty) await editor.document.save();
+
+      const result = await pushSingleFile(config.apiUrl, config.apiKey, config.syncFolder, filePath, outputChannel, {
+        stripMetadata: config.stripMetadata !== false,
+        staleStrategy: config.staleStrategy,
+      });
+      if (result.status === 'pushed') {
+        vscode.window.showInformationMessage(`TRMM: ${result.message}`);
+      } else if (result.status === 'unchanged') {
+        vscode.window.showInformationMessage(`TRMM: ${result.message}`);
+      } else if (result.status === 'error') {
+        vscode.window.showErrorMessage(`Failed to push: ${result.message}`);
+      } else {
+        vscode.window.showWarningMessage(`TRMM: ${result.message}`);
       }
     })
   );
 }
-
-

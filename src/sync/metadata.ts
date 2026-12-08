@@ -42,6 +42,11 @@ function defaultMetadata(): ScriptMetadata {
   };
 }
 
+// True when the text looks like it has a metadata block, parsable or not
+export function hasMetadataMarker(content: string): boolean {
+  return content.includes(BEGIN_MARKER) || content.includes(BLOCK_BEGIN_MARKER);
+}
+
 export function getCommentPrefix(shell: string): string {
   return COMMENT_PREFIX[shell] || '# ';
 }
@@ -68,7 +73,19 @@ const KNOWN_KEYS = new Set([
   'syntax', 'favorite', 'hidden', 'code_hash', 'meta_hash', 'ids',
 ]);
 
-function parseKeyValueLines(lines: string[], target: ScriptMetadata): void {
+type Decoder = (value: string) => string;
+
+// Current format: backslashes are escaped, so "\\n" is a literal backslash-n
+const decodeEscaped: Decoder = v => v.replace(/\\(\\|n)/g, (_m, c: string) => (c === 'n' ? '\n' : '\\'));
+// Files written before backslashes were escaped
+const decodeLegacy: Decoder = v => v.replace(/\\n/g, '\n');
+const decodeRaw: Decoder = v => v;
+
+function encodeValue(raw: string): string {
+  return raw.replace(/\\/g, '\\\\').replace(/\n/g, '\\n');
+}
+
+function parseKeyValueLines(lines: string[], target: ScriptMetadata, decode: Decoder = decodeEscaped): void {
   let lastKey = '';
   for (const line of lines) {
     const stripped = stripCommentPrefix(line);
@@ -92,13 +109,13 @@ function parseKeyValueLines(lines: string[], target: ScriptMetadata): void {
 
     switch (key) {
       case 'name':
-        target.name = value.replace(/\\n/g, '\n'); break;
+        target.name = decode(value); break;
       case 'description':
-        target.description = value.replace(/\\n/g, '\n'); break;
+        target.description = decode(value); break;
       case 'shell': case 'type':
         target.shell = value.toLowerCase(); break;
       case 'category':
-        target.category = value.replace(/\\n/g, '\n'); break;
+        target.category = decode(value); break;
       case 'supported_platforms': case 'platforms':
         target.supported_platforms = safeJsonArray(value); break;
       case 'args': case 'arguments':
@@ -110,7 +127,7 @@ function parseKeyValueLines(lines: string[], target: ScriptMetadata): void {
       case 'run_as_user': case 'run as user':
         target.run_as_user = value === 'true' || value === '1'; break;
       case 'syntax':
-        target.syntax = value.replace(/\\n/g, '\n'); break;
+        target.syntax = decode(value); break;
       case 'favorite':
         target.favorite = value === 'true'; break;
       case 'hidden':
@@ -182,11 +199,24 @@ export function parseMetadata(content: string, shell: string): { code: string; m
   const endIdx = content.indexOf(endLine, metaStart);
   if (endIdx === -1) return null;
 
-  const code = content.substring(0, beginIdx).trimEnd();
+  const before = content.substring(0, beginIdx).trimEnd();
+  // Anything typed below the block is still code; it moves above the block on the next write
+  const after = content.substring(endIdx + endLine.length).trim();
+  const code = after ? `${before}\n\n${after}` : before;
   const metaBlock = content.substring(metaStart, endIdx);
 
-  const metadata = defaultMetadata();
-  parseKeyValueLines(metaBlock.split('\n'), metadata);
+  const lines = metaBlock.split('\n');
+  let metadata = defaultMetadata();
+  parseKeyValueLines(lines, metadata);
+
+  // Older files did not escape backslashes; pick the reading that matches the stored meta_hash
+  if (metadata.meta_hash && computeMetaHash(metadata) !== metadata.meta_hash) {
+    for (const decode of [decodeLegacy, decodeRaw]) {
+      const alt = defaultMetadata();
+      parseKeyValueLines(lines, alt, decode);
+      if (computeMetaHash(alt) === alt.meta_hash) { metadata = alt; break; }
+    }
+  }
 
   return { code, metadata };
 }
@@ -216,7 +246,8 @@ export function parseBlockCommentMetadata(content: string): { code: string; meta
     cleaned.push(t);
   }
 
-  parseKeyValueLines(cleaned, metadata);
+  // Block markers are hand written (community scripts), never escaped by us
+  parseKeyValueLines(cleaned, metadata, decodeLegacy);
 
   if (!metadata.name) return null;
   return { code, metadata };
@@ -227,7 +258,7 @@ export function buildMetadataBlock(metadata: ScriptMetadata): string {
   const lines: string[] = [];
 
   function addField(key: string, raw: string) {
-    lines.push(`${prefix}${key}: ${raw.replace(/\n/g, '\\n')}`);
+    lines.push(`${prefix}${key}: ${encodeValue(raw)}`);
   }
 
   lines.push(`${prefix}${BEGIN_MARKER}`);
@@ -256,16 +287,22 @@ export function buildMetadataBlock(metadata: ScriptMetadata): string {
   return lines.join('\n');
 }
 
+// Files that use CRLF keep CRLF for the metadata block too
+function eolOf(code: string): string {
+  return code.includes('\r\n') ? '\r\n' : '\n';
+}
+
 export function buildFileContent(code: string, metadata: ScriptMetadata): string {
-  const metaBlock = buildMetadataBlock(metadata);
-  return `${code}\n\n${metaBlock}\n`;
+  const eol = eolOf(code);
+  const metaBlock = buildMetadataBlock(metadata).split('\n').join(eol);
+  return `${code}${eol}${eol}${metaBlock}${eol}`;
 }
 
 export function buildSnippetFileContent(code: string, metadata: ScriptMetadata): string {
   const prefix = '# ';
   const lines: string[] = [];
   const addField = (key: string, raw: string) => {
-    lines.push(`${prefix}${key}: ${raw.replace(/\n/g, '\\n')}`);
+    lines.push(`${prefix}${key}: ${encodeValue(raw)}`);
   };
 
   lines.push(`${prefix}${BEGIN_MARKER}`);
@@ -282,7 +319,8 @@ export function buildSnippetFileContent(code: string, metadata: ScriptMetadata):
 
   lines.push(`${prefix}${END_MARKER}`);
 
-  return `${code}\n\n${lines.join('\n')}\n`;
+  const eol = eolOf(code);
+  return `${code}${eol}${eol}${lines.join(eol)}${eol}`;
 }
 
 export function getMetadataValue(metadata: ScriptMetadata, key: string): string {

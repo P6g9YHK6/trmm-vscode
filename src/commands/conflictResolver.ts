@@ -11,12 +11,12 @@ export function makeConflictResolver(): ConflictResolver | undefined {
 
   return async (filePath: string, direction: 'pull' | 'push', localContent?: string, apiContent?: string) => {
     const relPath = path.basename(filePath);
-    const dirLabel = path.dirname(path.relative(config.syncFolder, filePath));
-    const label = dirLabel ? `${dirLabel}/${relPath}` : relPath;
+    // Always "/" in the label, whatever the OS separator is
+    const label = path.relative(config.syncFolder, filePath).split(path.sep).join('/') || relPath;
     const directionLabel = direction === 'pull' ? 'API changed' : 'Local changed';
 
     if (localContent && apiContent) {
-      const tmpDir = os.tmpdir();
+      const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'trmm-diff-'));
       const tmpFile = path.join(tmpDir, `trmm-api-${relPath}`);
       try {
         fs.writeFileSync(tmpFile, apiContent, 'utf-8');
@@ -40,6 +40,7 @@ export function makeConflictResolver(): ConflictResolver | undefined {
         canPickMany: false,
       }
     );
-    return choice?.id || 'api';
+    // Dismissing the prompt must never discard local work
+    return choice?.id || 'local';
   };
 }

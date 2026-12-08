@@ -28,10 +28,17 @@ describe('ConsoleLogger', () => {
     expect(console.log).toHaveBeenCalledWith('hello');
   });
 
-  it('verbose logs with prefix', async () => {
+  it('verbose logs with prefix when enabled', async () => {
     const { ConsoleLogger } = await import('../logger');
-    new ConsoleLogger().verbose('detail');
+    new ConsoleLogger(true).verbose('detail');
     expect(console.log).toHaveBeenCalledWith('[verbose]', 'detail');
+  });
+
+  it('verbose is silent unless enabled', async () => {
+    const { ConsoleLogger } = await import('../logger');
+    vi.mocked(console.log).mockClear();
+    new ConsoleLogger().verbose('detail');
+    expect(console.log).not.toHaveBeenCalled();
   });
 
   it('show is a no-op', async () => {

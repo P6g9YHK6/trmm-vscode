@@ -2,9 +2,10 @@ import * as fs from 'fs';
 import * as path from 'path';
 import * as vscode from 'vscode';
 import { TrmmApi, ScriptHeader, ScriptDownload, SnippetHeader } from '../api/trmmApi';
-import { parseMetadata, parseBlockCommentMetadata, buildFileContent, buildSnippetFileContent, ScriptMetadata, computeMetaHash } from './metadata';
-import { sha256, hashUrl } from './hash';
-import { buildScriptPath, sanitizeName, inferShell, isScriptFile } from '../utils/pathBuilder';
+import { parseMetadata, parseBlockCommentMetadata, buildFileContent, buildSnippetFileContent, ScriptMetadata, computeMetaHash, hasMetadataMarker } from './metadata';
+import { codeHash, hashUrl } from './hash';
+import { readText } from '../utils/text';
+import { buildScriptPath, sanitizeName, inferShell, isScriptFile, categoryFromRelDir, PathAllocator } from '../utils/pathBuilder';
 import { getConfig } from '../utils/config';
 import { Logger, toErrorMessage } from '../logger';
 import { AxiosError } from 'axios';
@@ -27,6 +28,8 @@ export interface SyncManifestEntry {
 
 export interface SyncManifest {
   version: number;
+  // hashUrl of the API the ids belong to; missing in manifests written by older versions
+  api?: string;
   files: Record<string, SyncManifestEntry>;
 }
 
@@ -61,7 +64,7 @@ function saveManifest(syncFolder: string, manifest: SyncManifest): void {
 }
 
 function rebuildManifestFromDisk(syncFolder: string, apiUrl: string): SyncManifest {
-  const manifest: SyncManifest = { version: 1, files: {} };
+  const manifest: SyncManifest = { version: 1, api: hashUrl(apiUrl), files: {} };
   for (const subdir of ['scripts', 'snippets']) {
     const dir = path.join(syncFolder, subdir);
     if (!fs.existsSync(dir)) continue;
@@ -102,11 +105,7 @@ function ensureDir(dir: string): void {
 }
 
 function readFile(p: string): string | null {
-  try {
-    return fs.readFileSync(p, 'utf-8');
-  } catch {
-    return null;
-  }
+  return readText(p);
 }
 
 function writeFile(p: string, content: string): void {
@@ -139,6 +138,14 @@ function tryParseMetadata(content: string, shell: string): { code: string; metad
     if (blockParsed) return blockParsed;
   }
   return parseMetadata(content, shell);
+}
+
+// The API body is compared against code_hash, which is always taken from the code part of a
+// local file. Trailing whitespace is trimmed and a metadata block uploaded with
+// stripMetadata=false is removed so both sides hash the same text.
+export function normalizeApiCode(code: string, shell: string): string {
+  const parsed = tryParseMetadata(code, shell);
+  return (parsed ? parsed.code : code).trimEnd();
 }
 
 function metadataFromHeader(header: ScriptHeader, codeHash: string, ids: Record<string, number>): ScriptMetadata {
@@ -209,17 +216,13 @@ export async function pullFromApi(
   }
 
   if (scriptsFetched) {
+  const scriptPaths = new PathAllocator();
+  apiScripts.sort((a, b) => a.id - b.id);
   for (const s of apiScripts) {
     try {
-      let filePath = buildScriptPath(syncFolder, s.name, s.category, s.shell);
-      if (keptFiles.has(filePath)) {
-        let counter = 1;
-        const ext = path.extname(filePath);
-        const base = filePath.slice(0, -ext.length);
-        while (keptFiles.has(filePath)) {
-          filePath = `${base}-${counter}${ext}`;
-          counter++;
-        }
+      const wanted = buildScriptPath(syncFolder, s.name, s.category, s.shell);
+      const filePath = scriptPaths.claim(wanted);
+      if (filePath !== wanted) {
         outputChannel.appendLine(`  ⚠️ Name collision resolved: ${s.name} → ${path.basename(filePath)}`);
       }
       keptFiles.add(filePath);
@@ -234,9 +237,9 @@ export async function pullFromApi(
         continue;
       }
 
-      const newCode = download.code.trimEnd();
+      const newCode = normalizeApiCode(download.code, s.shell);
       const existing = readFile(filePath);
-      const newHash = sha256(newCode);
+      const newHash = codeHash(newCode);
       const existingParsed = existing ? tryParseMetadata(existing, s.shell) : null;
       const existingIds = existingParsed?.metadata.ids || {};
       const apiMeta = metadataFromHeader(s, newHash, { ...existingIds, [hashUrl(apiUrl)]: s.id });
@@ -247,15 +250,27 @@ export async function pullFromApi(
         if (apiContent === existing) {
           result.skipped++;
         } else if (existingParsed) {
-          const existingHash = sha256(existingParsed.code);
+          const localMeta = existingParsed.metadata;
+          const localCodeHash = codeHash(existingParsed.code);
+          const localMetaHash = computeMetaHash(localMeta);
+          // Files written before meta_hash existed: treat their metadata as the baseline
+          const baseMetaHash = localMeta.meta_hash || localMetaHash;
+          const localChanged = localCodeHash !== localMeta.code_hash || localMetaHash !== baseMetaHash;
+          const apiChanged = newHash !== localMeta.code_hash || apiMeta.meta_hash !== baseMetaHash;
+          const converged = localCodeHash === newHash && localMetaHash === apiMeta.meta_hash;
 
-          if (existingHash === existingParsed.metadata.code_hash && existingHash !== newHash) {
+          if (!localChanged || converged) {
             writeFile(filePath, apiContent);
-            result.pulled++;
-            outputChannel.appendLine(`  📥 Updated: ${s.category}/${s.name}`);
-          } else if (buildFileContent(existingParsed.code, existingParsed.metadata) === apiContent) {
-            writeFile(filePath, apiContent);
-            outputChannel.appendLine(`  📋 Normalized metadata format: ${s.category}/${s.name}`);
+            if (apiChanged) {
+              result.pulled++;
+              outputChannel.appendLine(`  📥 Updated: ${s.category}/${s.name}`);
+            } else {
+              result.skipped++;
+              outputChannel.verbose(`  📋 Normalized metadata format: ${s.category}/${s.name}`);
+            }
+          } else if (!apiChanged) {
+            result.skipped++;
+            outputChannel.appendLine(`  ✏️ Local changes kept (not pushed yet): ${s.category}/${s.name}`);
           } else {
             const action = await resolveConflict(filePath, 'pull', strategy, onConflict, existing, apiContent);
             if (action === 'api-all' || action === 'local-all') {
@@ -270,10 +285,24 @@ export async function pullFromApi(
               outputChannel.appendLine(`  ⏭️ Kept local: ${s.category}/${s.name}`);
             }
           }
-        } else {
+        } else if (existing.trimEnd() === newCode) {
           writeFile(filePath, apiContent);
           result.pulled++;
           outputChannel.appendLine(`  📥 Added metadata to existing file: ${s.category}/${s.name}`);
+        } else {
+          // Unparsable or metadata-less file with different code: never overwrite silently
+          const action = await resolveConflict(filePath, 'pull', strategy, onConflict, existing, apiContent);
+          if (action === 'api-all' || action === 'local-all') {
+            strategy = action === 'api-all' ? 'api' : 'local';
+          }
+          if (action === 'api' || action === 'api-all') {
+            writeFile(filePath, apiContent);
+            result.pulled++;
+            outputChannel.appendLine(`  📥 Overwrote local (API won): ${s.category}/${s.name}`);
+          } else {
+            result.skipped++;
+            outputChannel.appendLine(`  ⏭️ Kept local: ${s.category}/${s.name}`);
+          }
         }
       } else {
         writeFile(filePath, apiContent);
@@ -294,16 +323,21 @@ export async function pullFromApi(
     outputChannel.appendLine('\n----- Pull: Snippets -----');
 
     let apiSnippets: SnippetHeader[] = [];
+    let snippetsFetched = false;
     try {
       apiSnippets = await api.fetchSnippets();
+      snippetsFetched = true;
       outputChannel.verbose(`Found ${apiSnippets.length} snippets on API`);
     } catch (e: unknown) {
       result.errors.push(`Failed to fetch snippets: ${toErrorMessage(e)}`);
     }
 
+    apiSnippets.sort((a, b) => a.id - b.id);
+    const snippetPaths = new PathAllocator();
+    const snippetFile = new Map(apiSnippets.map(sn => [sn.id, snippetPaths.claim(path.join(snippetsDir, `${sanitizeName(sn.name)}.ps1`))]));
     for (const sn of apiSnippets) {
       try {
-        const filePath = path.join(snippetsDir, `${sanitizeName(sn.name)}.ps1`);
+        const filePath = snippetFile.get(sn.id)!;
         keptFiles.add(filePath);
 
         const newCode = sn.code.trimEnd();
@@ -312,10 +346,12 @@ export async function pullFromApi(
         if (existing !== null) {
           const parsed = tryParseMetadata(existing, 'powershell');
           if (parsed) {
-            const existingHash = sha256(parsed.code);
-            const newHash = sha256(newCode);
+            const existingHash = codeHash(parsed.code);
+            const newHash = codeHash(newCode);
+            const localChanged = existingHash !== parsed.metadata.code_hash;
+            const apiChanged = newHash !== parsed.metadata.code_hash;
 
-            if (existingHash === parsed.metadata.code_hash && existingHash !== newHash) {
+            if (!localChanged && apiChanged) {
               writeFile(filePath, buildSnippetFileContent(newCode, {
                 ...parsed.metadata,
                 code_hash: newHash,
@@ -323,7 +359,7 @@ export async function pullFromApi(
               }));
               result.pulled++;
               outputChannel.appendLine(`  📥 Updated snippet: ${sn.name}`);
-            } else if (existingHash !== parsed.metadata.code_hash && existingHash !== newHash) {
+            } else if (localChanged && apiChanged && existingHash !== newHash) {
               const action = await resolveConflict(filePath, 'pull', strategy, onConflict, existing, newCode);
               if (action === 'api-all' || action === 'local-all') {
                 strategy = action === 'api-all' ? 'api' : 'local';
@@ -344,7 +380,7 @@ export async function pullFromApi(
           } else {
             const newMeta: ScriptMetadata = {
               name: sn.name, description: '', shell: 'powershell',
-              code_hash: sha256(newCode), ids: { [hashUrl(apiUrl)]: sn.id },
+              code_hash: codeHash(newCode), ids: { [hashUrl(apiUrl)]: sn.id },
               category: '', supported_platforms: [], args: [], env_vars: [],
               default_timeout: 90, run_as_user: false, syntax: '',
               favorite: false, hidden: false,
@@ -356,7 +392,7 @@ export async function pullFromApi(
         } else {
           const newMeta: ScriptMetadata = {
             name: sn.name, description: '', shell: 'powershell',
-            code_hash: sha256(newCode), ids: { [hashUrl(apiUrl)]: sn.id },
+            code_hash: codeHash(newCode), ids: { [hashUrl(apiUrl)]: sn.id },
             category: '', supported_platforms: [], args: [], env_vars: [],
             default_timeout: 90, run_as_user: false, syntax: '',
             favorite: false, hidden: false,
@@ -377,11 +413,11 @@ export async function pullFromApi(
       result.deleted += deleted;
     }
 
-    const snippetsKept = new Set<string>();
-    for (const sn of apiSnippets) {
-      snippetsKept.add(path.join(snippetsDir, `${sanitizeName(sn.name)}.ps1`));
+    if (snippetsFetched) {
+      const snippetsKept = new Set<string>();
+      for (const filePath of snippetFile.values()) snippetsKept.add(filePath);
+      result.deleted += cleanObsoleteFiles(snippetsDir, snippetsKept, outputChannel, knownFiles);
     }
-    result.deleted += cleanObsoleteFiles(snippetsDir, snippetsKept, outputChannel, knownFiles);
 
     if (scriptsFetched) {
       removeEmptyDirs(scriptsDir);
@@ -389,18 +425,15 @@ export async function pullFromApi(
     removeEmptyDirs(snippetsDir);
   }
 
-  const reportManifestOld: Record<string, ReportManifestEntry> = {};
   if (enableReports !== false) {
-    const oldManifest = loadManifest(syncFolder);
-    for (const [k, v] of Object.entries(oldManifest.files)) {
-      if (v.type === 'report') {
-        reportManifestOld[k] = { id: v.id, folder: v.folder! };
-      }
-    }
-  }
-
-  if (enableReports !== false) {
-    const reportResult = await pullReportsFromApi(apiUrl, apiKey, syncFolder, outputChannel);
+    const reportResult = await pullReportsFromApi(apiUrl, apiKey, syncFolder, outputChannel,
+      async (folder, localContent, apiContent) => {
+        const action = await resolveConflict(folder, 'pull', strategy, onConflict, localContent, apiContent);
+        if (action === 'api-all' || action === 'local-all') {
+          strategy = action === 'api-all' ? 'api' : 'local';
+        }
+        return action === 'api' || action === 'api-all' ? 'api' : 'local';
+      });
     result.pulled += reportResult.pulled;
     result.created += reportResult.created;
     result.deleted += reportResult.deleted;
@@ -414,12 +447,6 @@ export async function pullFromApi(
     const reportManifestNew = scanReportManifest(syncFolder, apiUrl);
     for (const [relPath, entry] of Object.entries(reportManifestNew)) {
       manifest.files[relPath] = { id: entry.id, type: 'report', folder: entry.folder };
-    }
-    for (const [relPath, entry] of Object.entries(reportManifestOld)) {
-      if (!reportManifestNew[relPath]) {
-        const deleted = await deleteReportFromApi(apiUrl, apiKey, entry.id, outputChannel);
-        if (deleted) result.deleted++;
-      }
     }
   }
 
@@ -447,6 +474,96 @@ export async function pullFromApi(
   return result;
 }
 
+export function isInsideFolder(folder: string, filePath: string): boolean {
+  const rel = path.relative(folder, filePath);
+  return !!rel && !rel.startsWith('..') && !path.isAbsolute(rel);
+}
+
+export type SingleFileStatus = 'pushed' | 'unchanged' | 'stale' | 'no-metadata' | 'no-id' | 'outside' | 'error';
+
+const singleFileQueue = new Map<string, Promise<unknown>>();
+
+// Pushes one script file (Push Current File and auto-push on save). Runs one push at a
+// time per file and applies the same staleness rules as a full push.
+export function pushSingleFile(
+  apiUrl: string,
+  apiKey: string,
+  syncFolder: string,
+  filePath: string,
+  outputChannel: Logger,
+  options: { stripMetadata: boolean; staleStrategy: 'skip' | 'overwrite' },
+): Promise<{ status: SingleFileStatus; message: string }> {
+  const previous = singleFileQueue.get(filePath) ?? Promise.resolve();
+  const run = previous.catch(() => undefined).then(() =>
+    pushSingleFileNow(apiUrl, apiKey, syncFolder, filePath, outputChannel, options));
+  singleFileQueue.set(filePath, run);
+  void run.finally(() => {
+    if (singleFileQueue.get(filePath) === run) singleFileQueue.delete(filePath);
+  }).catch(() => undefined);
+  return run;
+}
+
+async function pushSingleFileNow(
+  apiUrl: string,
+  apiKey: string,
+  syncFolder: string,
+  filePath: string,
+  outputChannel: Logger,
+  options: { stripMetadata: boolean; staleStrategy: 'skip' | 'overwrite' },
+): Promise<{ status: SingleFileStatus; message: string }> {
+  const relPath = path.relative(syncFolder, filePath);
+  if (!isInsideFolder(path.join(syncFolder, 'scripts'), filePath)) {
+    return { status: 'outside', message: `${filePath} is not inside ${path.join(syncFolder, 'scripts')}` };
+  }
+  const content = readFile(filePath);
+  const parsed = content ? tryParseMetadata(content, inferShell(filePath)) : null;
+  if (!content || !parsed) return { status: 'no-metadata', message: 'No TRMM metadata found in this file. Use "TRMM: Push All" to create it on the API.' };
+
+  const existingId = parsed.metadata.ids[hashUrl(apiUrl)];
+  if (existingId === undefined) return { status: 'no-id', message: 'No API ID for this instance. Use "TRMM: Push All" to create it.' };
+
+  const currentHash = codeHash(parsed.code);
+  const currentMetaHash = computeMetaHash(parsed.metadata);
+  if (currentHash === parsed.metadata.code_hash && currentMetaHash === (parsed.metadata.meta_hash || '')) {
+    return { status: 'unchanged', message: `${relPath} has no changes to push` };
+  }
+
+  try {
+    const api = new TrmmApi(apiUrl, apiKey);
+    const current = await api.downloadScript(existingId);
+    if (codeHash(normalizeApiCode(current.code, parsed.metadata.shell)) !== parsed.metadata.code_hash
+        && options.staleStrategy === 'skip') {
+      outputChannel.appendLine(`  ⏭️ Skipped (stale): ${relPath}`);
+      return { status: 'stale', message: `${relPath} changed on the API since the last pull. Pull first.` };
+    }
+
+    await api.updateScript(existingId, {
+      name: parsed.metadata.name,
+      description: parsed.metadata.description,
+      shell: parsed.metadata.shell,
+      category: parsed.metadata.category,
+      script_body: options.stripMetadata ? parsed.code : content,
+      args: parsed.metadata.args,
+      env_vars: parsed.metadata.env_vars,
+      default_timeout: parsed.metadata.default_timeout,
+      run_as_user: parsed.metadata.run_as_user,
+      syntax: parsed.metadata.syntax,
+      favorite: parsed.metadata.favorite,
+      hidden: parsed.metadata.hidden,
+      supported_platforms: parsed.metadata.supported_platforms,
+    });
+    parsed.metadata.code_hash = currentHash;
+    parsed.metadata.meta_hash = currentMetaHash;
+    writeFile(filePath, buildFileContent(parsed.code, parsed.metadata));
+    outputChannel.appendLine(`  ✅ Pushed: ${relPath}`);
+    return { status: 'pushed', message: `Pushed ${relPath}` };
+  } catch (e: unknown) {
+    const msg = toErrorMessage(e);
+    outputChannel.appendLine(`  ❌ ${relPath}: ${msg}`);
+    return { status: 'error', message: msg };
+  }
+}
+
 export async function pushToApi(
   apiUrl: string,
   apiKey: string,
@@ -459,6 +576,7 @@ export async function pushToApi(
   enableScripts?: boolean,
   enableReports?: boolean,
   enableGitHistory?: boolean,
+  stripMetadata: boolean = getConfig().stripMetadata !== false,
 ): Promise<SyncResult> {
   const result: SyncResult = { pulled: 0, pushed: 0, created: 0, deleted: 0, skipped: 0, errors: [] };
   const api = new TrmmApi(apiUrl, apiKey);
@@ -491,6 +609,11 @@ export async function pushToApi(
   }
 
   let manifest = loadManifest(syncFolder);
+  if (manifestHealth === 'ok' && manifest.api && manifest.api !== hashUrl(apiUrl)) {
+    result.errors.push('This sync folder was last synced with a different API URL. Run pull first so ids are matched, otherwise every script would be created again.');
+    outputChannel.appendLine(`  ❌ ${result.errors[0]}`);
+    return result;
+  }
   if (manifestHealth !== 'ok') {
     manifest = rebuildManifestFromDisk(syncFolder, apiUrl);
     saveManifest(syncFolder, manifest);
@@ -528,6 +651,8 @@ export async function pushToApi(
     }
   }
 
+  const brokenFiles = new Set<string>();
+
   if (enableScripts !== false && fs.existsSync(scriptsDir)) {
     const scriptFiles = findFiles(scriptsDir);
     outputChannel.verbose(`Found ${scriptFiles.length} script files to check`);
@@ -544,7 +669,7 @@ export async function pushToApi(
       const parsed = tryParseMetadata(content, shell);
 
         if (parsed) {
-          const currentHash = sha256(parsed.code);
+          const currentHash = codeHash(parsed.code);
           const existingId = parsed.metadata.ids[hashUrl(apiUrl)];
           const storedHash = parsed.metadata.code_hash;
           const currentMetaHash = computeMetaHash(parsed.metadata);
@@ -555,8 +680,16 @@ export async function pushToApi(
             continue;
           }
 
+        if (existingId === undefined && manifest.files[relPath]?.type === 'script' && Object.keys(parsed.metadata.ids).length > 0) {
+          // Tracked in the manifest but no id for this API: the URL changed since the last pull
+          result.errors.push(`Skipped ${relPath}: it has no id for ${apiUrl} yet. Run pull first to avoid creating a duplicate.`);
+          outputChannel.appendLine(`  ⏭️ Skipped (no id for this API, pull first): ${relPath}`);
+          result.skipped++;
+          continue;
+        }
+
         if (existingId !== undefined) {
-          const scriptBody = getConfig().stripMetadata !== false ? parsed.code : content;
+          const scriptBody = stripMetadata ? parsed.code : content;
           const payload = {
             name: parsed.metadata.name,
             description: parsed.metadata.description,
@@ -582,7 +715,7 @@ export async function pushToApi(
           // Staleness check: compare API content hash with local code_hash
           try {
             const current = await api.downloadScript(existingId);
-            const apiHash = sha256(current.code);
+            const apiHash = codeHash(normalizeApiCode(current.code, parsed.metadata.shell));
             if (apiHash !== parsed.metadata.code_hash) {
               outputChannel.verbose(`  ⚠️ Stale: ${relPath} changed on API since last pull`);
               if ((staleStrategy ?? 'skip') === 'skip') {
@@ -665,7 +798,7 @@ export async function pushToApi(
             }
           }
         } else {
-          const scriptBody = getConfig().stripMetadata !== false ? parsed.code : content;
+          const scriptBody = stripMetadata ? parsed.code : content;
           const payload = {
             name: parsed.metadata.name,
             description: parsed.metadata.description,
@@ -701,6 +834,10 @@ export async function pushToApi(
             outputChannel.appendLine(`  ❌ ${msg}`);
           }
         }
+      } else if (hasMetadataMarker(content)) {
+        brokenFiles.add(relPath);
+        result.errors.push(`Skipped ${relPath}: metadata block is damaged (check the BEGIN/END marker lines)`);
+        outputChannel.appendLine(`  ❌ Damaged metadata block, skipped: ${relPath}`);
       } else {
         const rawContent = content.trim();
         if (!rawContent) { result.skipped++; continue; }
@@ -713,7 +850,7 @@ export async function pushToApi(
           name,
           description: '',
           shell,
-          category: relDir === '.' ? '' : relDir,
+          category: categoryFromRelDir(relDir),
           script_body: rawContent,
           args: [],
           env_vars: [],
@@ -736,7 +873,7 @@ export async function pushToApi(
             name,
             description: '',
             shell,
-            category: relDir === '.' ? '' : relDir,
+            category: categoryFromRelDir(relDir),
             supported_platforms: [],
             args: [],
             env_vars: [],
@@ -745,7 +882,7 @@ export async function pushToApi(
             syntax: '',
             favorite: false,
             hidden: false,
-            code_hash: sha256(rawContent),
+            code_hash: codeHash(rawContent),
             ids: { [hashUrl(apiUrl)]: created.id },
           };
           newMeta.meta_hash = computeMetaHash(newMeta);
@@ -766,6 +903,10 @@ export async function pushToApi(
   }
   }
 
+  if (enableScripts !== false) {
+    await pushSnippets(api, apiUrl, syncFolder, outputChannel, result, brokenFiles, confirmMutation, staleStrategy);
+  }
+
   if (enableReports !== false) {
     const reportResult = await pushReportsToApi(apiUrl, apiKey, syncFolder, outputChannel, confirmMutation, staleStrategy);
     result.pushed += reportResult.pushed;
@@ -778,9 +919,20 @@ export async function pushToApi(
   const newManifest = rebuildManifestFromDisk(syncFolder, apiUrl);
 
   if (enableScripts !== false) {
+    // Match by id, not path: a file that was moved or renamed locally still owns its script
+    const liveScriptIds = new Set(
+      Object.values(newManifest.files).filter(e => e.type === 'script').map(e => e.id),
+    );
+    for (const relPath of brokenFiles) {
+      const entry = manifest.files[relPath];
+      if (entry) {
+        liveScriptIds.add(entry.id);
+        newManifest.files[relPath] = entry;
+      }
+    }
     for (const [relPath, entry] of Object.entries(manifest.files)) {
       if (entry.type !== 'script') continue;
-      if (!newManifest.files[relPath]) {
+      if (!liveScriptIds.has(entry.id)) {
         if (confirmMutation && !(await confirmMutation('delete', `script: ${relPath}`))) {
           outputChannel.appendLine(`  ⏭️ Skipped delete (paranoid): ${relPath}`);
           result.skipped++;
@@ -806,8 +958,10 @@ export async function pushToApi(
       }
     }
     const reportManifestNew = scanReportManifest(syncFolder, apiUrl);
+    const liveReportIds = new Set(Object.values(reportManifestNew).map(e => e.id));
     for (const [relPath, entry] of Object.entries(reportManifestOld)) {
-      if (!reportManifestNew[relPath]) {
+      // A meta.json that still exists but can't be read is a local problem, not a delete
+      if (!liveReportIds.has(entry.id) && !fs.existsSync(path.join(syncFolder, relPath))) {
         const deleted = await deleteReportFromApi(apiUrl, apiKey, entry.id, outputChannel, confirmMutation);
         if (deleted) result.deleted++;
       }
@@ -817,10 +971,33 @@ export async function pushToApi(
     }
   }
 
-  for (const [relPath, entry] of Object.entries(manifest.files)) {
-    if (entry.type !== 'snippet') continue;
-    if (!newManifest.files[relPath]) {
-      newManifest.files[relPath] = entry;
+  if (enableScripts !== false) {
+    const liveSnippetIds = new Set(
+      Object.values(newManifest.files).filter(e => e.type === 'snippet').map(e => e.id),
+    );
+    for (const relPath of brokenFiles) {
+      const entry = manifest.files[relPath];
+      if (entry?.type === 'snippet') {
+        liveSnippetIds.add(entry.id);
+        newManifest.files[relPath] = entry;
+      }
+    }
+    for (const [relPath, entry] of Object.entries(manifest.files)) {
+      if (entry.type !== 'snippet' || liveSnippetIds.has(entry.id)) continue;
+      if (confirmMutation && !(await confirmMutation('delete', `snippet: ${relPath}`))) {
+        outputChannel.appendLine(`  ⏭️ Skipped delete (paranoid): ${relPath}`);
+        newManifest.files[relPath] = entry;
+        result.skipped++;
+        continue;
+      }
+      try {
+        await api.deleteSnippet(entry.id);
+        outputChannel.appendLine(`  🗑️ Deleted snippet on API: ${relPath} (ID: ${entry.id})`);
+        result.deleted++;
+      } catch (e: unknown) {
+        result.errors.push(`Failed to delete snippet ${relPath} (ID: ${entry.id}): ${toErrorMessage(e)}`);
+        newManifest.files[relPath] = entry;
+      }
     }
   }
 
@@ -846,6 +1023,94 @@ export async function pushToApi(
   }
 
   return result;
+}
+
+async function pushSnippets(
+  api: TrmmApi,
+  apiUrl: string,
+  syncFolder: string,
+  outputChannel: Logger,
+  result: SyncResult,
+  brokenFiles: Set<string>,
+  confirmMutation?: ConfirmMutation,
+  staleStrategy?: 'overwrite' | 'skip',
+): Promise<void> {
+  const snippetsDir = path.join(syncFolder, 'snippets');
+  if (!fs.existsSync(snippetsDir)) return;
+
+  outputChannel.appendLine('\n----- Push: Snippets -----');
+  let apiSnippets: SnippetHeader[] | null = null;
+  const h = hashUrl(apiUrl);
+
+  for (const filePath of findFiles(snippetsDir)) {
+    const relPath = path.relative(syncFolder, filePath);
+    try {
+      const content = readFile(filePath);
+      if (!content || !content.trim()) continue;
+      const parsed = parseMetadata(content, 'powershell');
+
+      if (!parsed && hasMetadataMarker(content)) {
+        brokenFiles.add(relPath);
+        result.errors.push(`Skipped ${relPath}: metadata block is damaged (check the BEGIN/END marker lines)`);
+        continue;
+      }
+
+      const code = parsed ? parsed.code : content.trimEnd();
+      const currentHash = codeHash(code);
+      const name = parsed?.metadata.name || path.basename(filePath, path.extname(filePath));
+      const existingId = parsed?.metadata.ids[h];
+      if (existingId !== undefined && currentHash === parsed!.metadata.code_hash) {
+        result.skipped++;
+        continue;
+      }
+
+      const writeBack = (id: number) => {
+        const meta: ScriptMetadata = parsed?.metadata ?? {
+          name, description: '', shell: 'powershell', category: '', supported_platforms: [], args: [],
+          env_vars: [], default_timeout: 90, run_as_user: false, syntax: '', favorite: false, hidden: false,
+          code_hash: '', ids: {},
+        };
+        meta.ids = { ...meta.ids, [h]: id };
+        meta.code_hash = currentHash;
+        meta.meta_hash = computeMetaHash(meta);
+        writeFile(filePath, buildSnippetFileContent(code, meta));
+      };
+
+      if (existingId !== undefined) {
+        apiSnippets ??= await api.fetchSnippets();
+        const current = apiSnippets.find(sn => sn.id === existingId);
+        if (current && codeHash(current.code.trimEnd()) !== parsed!.metadata.code_hash && (staleStrategy ?? 'skip') === 'skip') {
+          result.errors.push(`Skipped update of ${relPath}: API has changed (stale). Run pull first.`);
+          result.skipped++;
+          continue;
+        }
+        const type = current ? 'update' : 'create';
+        if (confirmMutation && !(await confirmMutation(type, `snippet: ${relPath}`))) {
+          result.skipped++;
+          continue;
+        }
+        if (current) {
+          await api.updateSnippet(existingId, { name, code });
+          writeBack(existingId);
+          result.pushed++;
+          outputChannel.appendLine(`  📤 Updated snippet: ${relPath}`);
+          continue;
+        }
+        outputChannel.appendLine(`  ⚠️ Snippet #${existingId} not found on API, will re-create`);
+      } else if (confirmMutation && !(await confirmMutation('create', `snippet: ${relPath}`))) {
+        result.skipped++;
+        continue;
+      }
+
+      const created = await api.createSnippet({ name, code });
+      writeBack(created.id);
+      result.created++;
+      outputChannel.appendLine(`  ✅ Created snippet on API: ${relPath} (ID: ${created.id})`);
+    } catch (e: unknown) {
+      result.errors.push(`Failed to push snippet ${relPath}: ${toErrorMessage(e)}`);
+      outputChannel.appendLine(`  ❌ ${relPath}: ${toErrorMessage(e)}`);
+    }
+  }
 }
 
 export function findFiles(dir: string): string[] {
@@ -898,5 +1163,5 @@ async function resolveConflict(
 ): Promise<'local' | 'api' | 'local-all' | 'api-all'> {
   if (strategy !== 'ask') return strategy;
   if (onConflict) return onConflict(_filePath, _direction, localContent, apiContent);
-  return 'api';
+  return 'local';
 }

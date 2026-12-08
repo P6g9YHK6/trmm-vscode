@@ -1,10 +1,25 @@
 import * as fs from 'fs';
 import * as path from 'path';
-import { execFileSync } from 'child_process';
+import { execFileSync, ExecFileSyncOptions } from 'child_process';
 import { Logger } from '../logger';
 
-function git(args: string[], opts?: { cwd?: string; stdio?: string; encoding?: string }): string {
-  return execFileSync('git', args, opts as any)?.toString() ?? '';
+function git(args: string[], opts?: ExecFileSyncOptions): string {
+  return execFileSync('git', args, opts)?.toString() ?? '';
+}
+
+export function isGitMissing(e: unknown): boolean {
+  return (e as NodeJS.ErrnoException)?.code === 'ENOENT';
+}
+
+// Commits made by the extension fall back to this identity when git has none configured,
+// otherwise every commit fails with "Author identity unknown"
+export function identityArgs(cwd: string): string[] {
+  try {
+    git(['config', 'user.email'], { cwd, stdio: 'pipe' });
+    return [];
+  } catch {
+    return ['-c', 'user.name=TRMM Sync', '-c', 'user.email=trmm-sync@localhost'];
+  }
 }
 
 export function ensureGitRepo(syncFolder: string): void {
@@ -20,7 +35,7 @@ export function ensureGitRepo(syncFolder: string): void {
 
   git(['add', '.gitignore'], { cwd: syncFolder, stdio: 'pipe' });
   try {
-    git(['commit', '-m', 'initial sync folder'], { cwd: syncFolder, stdio: 'pipe' });
+    git([...identityArgs(syncFolder), 'commit', '-m', 'initial sync folder'], { cwd: syncFolder, stdio: 'pipe' });
   } catch {
     // ok if nothing to commit
   }
@@ -35,6 +50,17 @@ function formatFileList(syncFolder: string): string {
 }
 
 export function commitSyncChanges(syncFolder: string, type: 'push' | 'pull', outputChannel: Logger): void {
+  try {
+    commitSyncChangesOrThrow(syncFolder, type, outputChannel);
+  } catch (e: unknown) {
+    // Local history is a convenience; never let it fail a pull or push
+    outputChannel.appendLine(isGitMissing(e)
+      ? '  ⚠️ git is not installed, local history is not recorded'
+      : `  ⚠️ Git commit failed: ${e instanceof Error ? e.message : String(e)}`);
+  }
+}
+
+function commitSyncChangesOrThrow(syncFolder: string, type: 'push' | 'pull', outputChannel: Logger): void {
   ensureGitRepo(syncFolder);
 
   const dirs = ['scripts', 'snippets', 'reports'].filter(d => fs.existsSync(path.join(syncFolder, d)));
@@ -56,7 +82,7 @@ export function commitSyncChanges(syncFolder: string, type: 'push' | 'pull', out
 
   try {
     outputChannel.verbose(`git commit -m "${prefix}: ${lineCount} file(s)"`);
-    git(['commit', '-m', msg], { cwd: syncFolder, stdio: 'pipe' });
+    git([...identityArgs(syncFolder), 'commit', '-m', msg], { cwd: syncFolder, stdio: 'pipe' });
     outputChannel.appendLine(`  📝 Git committed: ${prefix}, ${lineCount} file(s)`);
   } catch (e: unknown) {
     outputChannel.appendLine(`  ⚠️ Git commit failed: ${e instanceof Error ? e.message : String(e)}`);

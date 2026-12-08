@@ -6,12 +6,6 @@ import { toErrorMessage } from './logger';
 export async function showSetupWizard(context: vscode.ExtensionContext): Promise<void> {
   const cfg = vscode.workspace.getConfiguration('trmm');
 
-  const go = await vscode.window.showInformationMessage(
-    'Welcome to TRMM! Let\'s configure the extension so you can sync scripts.',
-    'Set Up', 'Later'
-  );
-  if (go !== 'Set Up') return;
-
   const apiUrl = await vscode.window.showInputBox({
     title: 'TRMM API URL',
     placeHolder: 'https://rmm-api.example.com',
@@ -34,20 +28,28 @@ export async function showSetupWizard(context: vscode.ExtensionContext): Promise
   });
   if (!apiKey) { await vscode.window.showWarningMessage('Setup cancelled.'); return; }
 
-  let syncFolder = await vscode.window.showInputBox({
+  // Either pick a folder in the OS dialog or type a path
+  const browseItem = '$(folder) Browse...';
+  const folderMode = await vscode.window.showQuickPick([browseItem, '$(edit) Type a path'], {
     title: 'Sync Folder',
-    placeHolder: '/home/user/trmm-scripts',
-    prompt: 'Local folder where scripts/snippets/reports will be synced',
+    placeHolder: 'Local folder where scripts/snippets/reports will be synced',
     ignoreFocusOut: true,
   });
-  if (!syncFolder) { await vscode.window.showWarningMessage('Setup cancelled.'); return; }
+  if (!folderMode) { await vscode.window.showWarningMessage('Setup cancelled.'); return; }
 
-  const browseItem = '$(folder) Browse...';
-  if (syncFolder === browseItem) {
+  let syncFolder: string | undefined;
+  if (folderMode === browseItem) {
     const uris = await vscode.window.showOpenDialog({ canSelectFolders: true, canSelectFiles: false, title: 'Select Sync Folder' });
-    if (!uris || uris.length === 0) { await vscode.window.showWarningMessage('Setup cancelled.'); return; }
-    syncFolder = uris[0].fsPath;
+    syncFolder = uris?.[0]?.fsPath;
+  } else {
+    syncFolder = await vscode.window.showInputBox({
+      title: 'Sync Folder',
+      placeHolder: '/home/user/trmm-scripts',
+      prompt: 'Local folder where scripts/snippets/reports will be synced',
+      ignoreFocusOut: true,
+    });
   }
+  if (!syncFolder) { await vscode.window.showWarningMessage('Setup cancelled.'); return; }
 
   const enableGitHistory = await vscode.window.showQuickPick(
     ['Yes', 'No'],
@@ -113,13 +115,5 @@ export async function showSetupWizard(context: vscode.ExtensionContext): Promise
 
   await context.globalState.update('trmm.setupCompleted', true);
 
-  const action = await vscode.window.showInformationMessage(
-    '✅ TRMM is configured! Ready to sync your scripts.',
-    'Pull Scripts Now', 'Open Editor'
-  );
-  if (action === 'Pull Scripts Now') {
-    vscode.commands.executeCommand('trmm.pull');
-  } else if (action === 'Open Editor') {
-    vscode.commands.executeCommand('trmm.openEditor');
-  }
+  vscode.commands.executeCommand('trmm.openEditor');
 }

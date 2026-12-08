@@ -6,6 +6,8 @@ import { inferShell } from '../utils/pathBuilder';
 import { Logger, toErrorMessage } from '../logger';
 
 let agentCache: Agent[] = [];
+// Reused across runs; a new channel per run piled up in the Output dropdown
+let testOutput: vscode.OutputChannel | undefined;
 let cachedApiUrl = '';
 
 export function registerTestOnAgentCommand(context: vscode.ExtensionContext, outputChannel: Logger) {
@@ -39,10 +41,12 @@ export function registerTestOnAgentCommand(context: vscode.ExtensionContext, out
         await refreshAgents(config.apiUrl, config.apiKey, outputChannel);
       }
 
+      // Online agents first, with status shown: several agents can share a hostname
+      const rank = (a: Agent) => (a.status === 'online' ? 0 : a.status === 'offline' ? 1 : 2);
       const agentPick = await vscode.window.showQuickPick(
-        agentCache.map(a => ({
+        [...agentCache].sort((x, y) => rank(x) - rank(y) || x.hostname.localeCompare(y.hostname)).map(a => ({
           label: a.hostname,
-          description: a.plat || '',
+          description: [a.plat, a.status, a.client_name && a.site_name ? `${a.client_name} / ${a.site_name}` : ''].filter(Boolean).join(' · '),
           detail: a.agent_id,
           id: a.agent_id,
         })),
@@ -55,7 +59,8 @@ export function registerTestOnAgentCommand(context: vscode.ExtensionContext, out
         parsed.metadata.default_timeout = 90;
       }
 
-      const testOutput = vscode.window.createOutputChannel('TRMM Test Result');
+      testOutput ??= vscode.window.createOutputChannel('TRMM Test Result');
+      testOutput.clear();
       testOutput.show(true);
       testOutput.appendLine(`🧪 Testing "${parsed.metadata.name}" on ${agentPick.label}...`);
       testOutput.appendLine(`Shell: ${parsed.metadata.shell}, Timeout: ${parsed.metadata.default_timeout}s`);

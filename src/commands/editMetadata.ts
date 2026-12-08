@@ -1,6 +1,5 @@
 import * as vscode from 'vscode';
 import { parseMetadata, buildFileContent, setMetadataValue } from '../sync/metadata';
-import { sha256 } from '../sync/hash';
 import { inferShell } from '../utils/pathBuilder';
 
 export function registerEditMetadataCommand(context: vscode.ExtensionContext) {
@@ -49,8 +48,8 @@ export function registerEditMetadataCommand(context: vscode.ExtensionContext) {
       });
       if (newValue === undefined) return;
 
+      // code_hash and meta_hash stay as last synced so push and pull still see what changed
       setMetadataValue(parsed.metadata, pick.label, newValue);
-      parsed.metadata.code_hash = sha256(parsed.code);
 
       const newContent = buildFileContent(parsed.code, parsed.metadata);
 

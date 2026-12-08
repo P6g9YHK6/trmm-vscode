@@ -20,7 +20,7 @@ Quick links: [Changelog](./CHANGELOG.md) · [Issues](https://github.com/P6g9YHK6
 - **Pull** — download scripts, snippets, and reports from API to local folder
 - **Push** — upload local changes; new files create on API
 - **Test** — run scripts on agents, see stdout/stderr in panel
-- **Side Panel** — edit metadata fields, test scripts from activity bar
+- **Side Panel**: edit metadata fields and test scripts from the secondary side bar (needs VS Code 1.106 or newer)
 - **CLI** — `trmm-sync` for cron/CI/CD and headless use (supports env vars)
 - **Setup Wizard** — guided first-run configuration, re-runnable from command palette
 - **Multi-Instance** — track script IDs across TRMM instances with hash-based IDs
@@ -56,10 +56,13 @@ Quick links: [Changelog](./CHANGELOG.md) · [Issues](https://github.com/P6g9YHK6
 | `TRMM: Debug Auth` | Show API URL/key status and test the connection |
 | `TRMM: Setup Wizard` | Guided setup for API URL, key, sync folder, and preferences |
 | `TRMM: Open Script Editor` | Open the side panel for editing script metadata |
+| `TRMM: Reset Settings` | Reset all TRMM settings and remove the stored API key |
 
-## SCM Integration
+## Git Integration
 
-The extension registers a custom source control provider that shows added, modified, and deleted scripts/snippets. The standard git publish branch dropdown also includes a **Push to TRMM** option when a repo has no remotes configured.
+The sync folder is a regular git repo and every pull and push is committed. The standard git publish branch dropdown also includes a **Push to TRMM** option when a repo has no remotes configured.
+
+With `trmm.enableGitHistory` on, the history is also stored on the server as a hidden script so other machines can fast-forward to it. Histories larger than 5 MB are not uploaded, since large script bodies can exhaust the memory of a small TRMM server.
 
 ## TRMM Permissions
 
@@ -89,7 +92,7 @@ API keys inherit the permissions of the owning TRMM user. A superuser role also 
 | `trmm.defaultShell` | `powershell` | Default shell for new scripts |
 | `trmm.enableScripts` | `true` | Enable script/snippet sync |
 | `trmm.enableReports` | `true` | Enable report template sync |
-| `trmm.enableGitHistory` | `true` | Sync git history across machines via API |
+| `trmm.enableGitHistory` | `false` | Share the sync folder git history between machines through the API (git bundle, fast-forward only) |
 | `trmm.staleStrategy` | `skip` | What to do when API changed since last pull |
 | `trmm.stripMetadata` | `true` | Strip metadata block from body on push |
 | `trmm.verboseLogging` | `false` | Detailed debug logging |
@@ -142,7 +145,7 @@ The `trmm-sync` CLI handles the same sync operations for cron, CI/CD, or headles
 | `-v, --verbose` | `TRMM_VERBOSE` | Verbose output |
 | `--enable-scripts` | — | Script sync on/off (default: true) |
 | `--enable-reports` | — | Report sync on/off (default: true) |
-| `--enable-git-history` | `TRMM_GIT_HISTORY` | Git history sync on/off (default: true) |
+| `--enable-git-history` | `TRMM_GIT_HISTORY` | Git history sync on/off (default: false) |
 | `--stale-strategy` | — | `skip` or `overwrite` (default: `skip`) |
 | `--strip-metadata` | — | Strip metadata on push (default: true) |
 | `--git-url, -g` | `TRMM_GIT_URL` | Git repo URL for import |

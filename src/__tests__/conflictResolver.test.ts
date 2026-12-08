@@ -1,4 +1,4 @@
-/* eslint-disable @typescript-eslint/no-explicit-any */
+ 
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 
 vi.mock('../utils/config', () => ({
@@ -109,13 +109,13 @@ describe('makeConflictResolver', () => {
       );
     });
 
-    it('defaults to api when quickpick is cancelled', async () => {
+    it('keeps local when quickpick is cancelled', async () => {
       (vscode.window.showQuickPick as any).mockResolvedValue(undefined);
 
       const resolver = makeConflictResolver()!;
       const result = await resolver('/tmp/sync/scripts/test.ps1', 'pull', 'l', 'a');
 
-      expect(result).toBe('api');
+      expect(result).toBe('local');
     });
 
     it('passes through api-all and local-all options', async () => {

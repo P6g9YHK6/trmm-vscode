@@ -125,4 +125,69 @@ describe('parseArgs', () => {
     parseArgs();
     expect(exit).toHaveBeenCalledWith(1);
   });
+
+  it('honours -p for paranoid mode', async () => {
+    process.argv = ['node', 'cli.ts', 'push', '-u', 'https://a.com', '-k', 'k', '-d', '/f', '-p', '1'];
+    const { parseArgs } = await import('../cli');
+    expect(parseArgs().paranoid).toBe(1);
+  });
+
+  it('treats -v and --verbose as switches that do not eat the next flag', async () => {
+    process.argv = ['node', 'cli.ts', 'pull', '-v', '-u', 'https://a.com', '--verbose', '-k', 'k', '-d', '/f'];
+    const { parseArgs } = await import('../cli');
+    const opts = parseArgs();
+    expect(opts.verbose).toBe(true);
+    expect(opts.apiUrl).toBe('https://a.com');
+    expect(opts.apiKey).toBe('k');
+  });
+
+  it('accepts boolean flags with or without a value', async () => {
+    process.argv = ['node', 'cli.ts', 'pull', '--enable-git-history', '--enable-reports', 'false', '-d', '/f'];
+    const { parseArgs } = await import('../cli');
+    const opts = parseArgs();
+    expect(opts.enableGitHistory).toBe(true);
+    expect(opts.enableReports).toBe(false);
+    expect(opts.syncFolder).toBe('/f');
+  });
+
+  it('defaults git history to off and reads TRMM_GIT_URL', async () => {
+    process.env.TRMM_GIT_URL = 'https://github.com/a/b.git';
+    process.argv = ['node', 'cli.ts', 'import', '-d', '/f'];
+    const { parseArgs } = await import('../cli');
+    const opts = parseArgs();
+    expect(opts.enableGitHistory).toBe(false);
+    expect(opts.gitUrl).toBe('https://github.com/a/b.git');
+  });
+
+  it('parses --strip-metadata=false', async () => {
+    process.argv = ['node', 'cli.ts', 'push', '-u', 'https://a.com', '-k', 'k', '-d', '/f', '--strip-metadata=false'];
+    const { parseArgs } = await import('../cli');
+    expect(parseArgs().stripMetadata).toBe(false);
+  });
+});
+
+describe('runImport', () => {
+  it('requires a sync folder instead of importing into the current directory', async () => {
+    vi.spyOn(console, 'error').mockImplementation(() => {});
+    const { runImport } = await import('../cli');
+    const code = await runImport({ gitUrl: 'https://github.com/a/b.git', syncFolder: '', gitPath: '' } as any, { appendLine() {} } as any);
+    expect(code).toBe(1);
+  });
+
+  it('never passes the git URL through a shell', async () => {
+    vi.spyOn(console, 'error').mockImplementation(() => {});
+    const fs = await import('fs');
+    const os = await import('os');
+    const path = await import('path');
+    const work = fs.mkdtempSync(path.join(os.tmpdir(), 'trmm-cli-'));
+    const marker = path.join(work, 'pwned');
+    try {
+      const { runImport } = await import('../cli');
+      const code = await runImport({ gitUrl: `https://invalid.invalid/a.git" ; touch ${marker}; "`, syncFolder: path.join(work, 's'), gitPath: '' } as any, { appendLine() {} } as any);
+      expect(code).not.toBe(0);
+      expect(fs.existsSync(marker)).toBe(false);
+    } finally {
+      fs.rmSync(work, { recursive: true, force: true });
+    }
+  });
 });

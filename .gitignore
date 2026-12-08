@@ -4,3 +4,5 @@ out/
 coverage/
 .test-tmp/
 .DS_Store
+out-test/
+.vscode-test/

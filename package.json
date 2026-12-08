@@ -15,7 +15,7 @@
   },
   "homepage": "https://github.com/P6g9YHK6/trmm-vscode",
   "engines": {
-    "vscode": "^1.85.0",
+    "vscode": "^1.106.0",
     "node": ">=20.0.0"
   },
   "categories": [
@@ -38,7 +38,7 @@
   "main": "./out/extension.js",
   "contributes": {
     "viewsContainers": {
-      "activitybar": [
+      "secondarySidebar": [
         {
           "id": "trmm",
           "title": "Tactical RMM",
@@ -115,6 +115,11 @@
         "command": "trmm.setupWizard",
         "title": "TRMM: Setup Wizard",
         "description": "Guided setup for API URL, key, sync folder, and preferences"
+      },
+      {
+        "command": "trmm.resetSettings",
+        "title": "TRMM: Reset Settings",
+        "description": "Reset all TRMM settings to defaults and remove the stored API key"
       },
       {
         "command": "trmm.debugAuth",
@@ -197,8 +202,8 @@
         },
         "trmm.enableGitHistory": {
           "type": "boolean",
-          "default": true,
-          "description": "Store git history as a script on the API, enabling full history sync between machines (experimental)"
+          "default": false,
+          "description": "Store the sync folder's git history on the API as a hidden script (git bundle), so other machines can fast-forward to it (experimental)"
         },
         "trmm.staleStrategy": {
           "type": "string",
@@ -222,27 +227,6 @@
       }
     },
     "menus": {
-      "scm/title": [
-        {
-          "command": "trmm.pull",
-          "group": "trmm@1"
-        },
-        {
-          "command": "trmm.push",
-          "group": "trmm@2"
-        },
-        {
-          "command": "trmm.sync",
-          "group": "trmm@3"
-        }
-      ],
-      "scm/resourceState/context": [
-        {
-          "when": "scmProvider == trmm && resource in (trmm:modified,trmm:added)",
-          "command": "trmm.pushFile",
-          "group": "trmm@1"
-        }
-      ],
       "editor/context": [
         {
           "when": "resourceExtname =~ /\\.(ps1|py|bat|sh|nu|ts)$/",
@@ -273,20 +257,26 @@
     "lint": "eslint src/ --ext .ts",
     "test": "vitest run",
     "typecheck": "tsc --noEmit",
-    "check": "npm run lint && npm run test && npm run typecheck"
+    "check": "npm run lint && npm run test && npm run typecheck",
+    "test:integration": "node esbuild.js && tsc -p tsconfig.integration.json && node out-test/test-integration/runTest.js"
   },
   "devDependencies": {
+    "@types/jsdom": "~28.0.3",
+    "@types/mocha": "~10.0.10",
     "@types/node": "^20.0.0",
     "@types/vscode": "^1.85.0",
     "@typescript-eslint/eslint-plugin": "^8.61.0",
     "@typescript-eslint/parser": "^8.61.0",
     "@vitest/coverage-v8": "^4.1.8",
+    "@vscode/test-electron": "~3.1.0",
     "esbuild": "^0.28.0",
     "eslint": "^10.4.1",
+    "jsdom": "~29.1.1",
+    "mocha": "~12.0.3",
     "typescript": "^5.3.0",
     "vitest": "^4.1.8"
   },
   "dependencies": {
-    "axios": "^1.6.0"
+    "axios": "^1.21.1"
   }
 }

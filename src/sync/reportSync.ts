@@ -1,7 +1,9 @@
 import * as fs from 'fs';
 import * as path from 'path';
+import { AxiosError } from 'axios';
 import { sha256, hashUrl } from './hash';
-import { sanitizeName } from '../utils/pathBuilder';
+import { readText } from '../utils/text';
+import { sanitizeName, PathAllocator } from '../utils/pathBuilder';
 import { Logger, toErrorMessage } from '../logger';
 import { TrmmApi, ReportTemplate, ReportPayload, ReportTemplateType } from '../api/trmmApi';
 
@@ -18,6 +20,7 @@ export interface ReportMeta {
   template_html: number | null;
   ids: Record<string, number>;
   code_hash: string;
+  meta_hash?: string;
 }
 
 export interface ReportContent {
@@ -31,11 +34,7 @@ function ensureDir(dir: string): void {
 }
 
 function readFile(p: string): string | null {
-  try {
-    return fs.readFileSync(p, 'utf-8');
-  } catch {
-    return null;
-  }
+  return readText(p);
 }
 
 function writeFile(p: string, content: string): void {
@@ -63,7 +62,13 @@ function removeEmptyDirs(dir: string): void {
 }
 
 export function computeReportHash(template_md: string, template_css: string, template_variables: string): string {
-  return sha256(template_md + '|||' + template_css + '|||' + template_variables);
+  // TRMM trims report fields on save (DRF default), so surrounding whitespace never counts
+  const lf = (t: string) => (t ?? '').replace(/\r\n/g, '\n').trim();
+  return sha256(lf(template_md) + '|||' + lf(template_css) + '|||' + lf(template_variables));
+}
+
+export function computeReportMetaHash(meta: Pick<ReportMeta, 'name' | 'type' | 'depends_on' | 'template_html'>): string {
+  return sha256(JSON.stringify([meta.name, meta.type, meta.depends_on || [], meta.template_html ?? null]));
 }
 
 export function buildReportFolder(syncFolder: string, name: string): string {
@@ -98,7 +103,13 @@ export function writeReportFiles(reportFolder: string, meta: ReportMeta, content
     }
   }
   writeFile(mp, JSON.stringify(meta, null, 2));
-  writeFile(templatePath(reportFolder, meta.type), content.template_md);
+  // Only one template file per report: drop the ones left over from a type change
+  const current = templatePath(reportFolder, meta.type);
+  for (const ext of ['.md', '.html', '.txt', '.j2']) {
+    const other = path.join(reportFolder, `template${ext}`);
+    if (other !== current) deleteFile(other);
+  }
+  writeFile(current, content.template_md);
   writeFile(stylePath(reportFolder), content.template_css);
   writeFile(variablesPath(reportFolder), content.template_variables);
 }
@@ -128,6 +139,7 @@ export async function pullReportsFromApi(
   apiKey: string,
   syncFolder: string,
   outputChannel: Logger,
+  resolveConflict?: (folder: string, localContent: string, apiContent: string) => Promise<'local' | 'api'>,
 ): Promise<{ pulled: number; created: number; deleted: number; skipped: number; errors: string[] }> {
   const result = { pulled: 0, created: 0, deleted: 0, skipped: 0, errors: [] as string[] };
   const api = new TrmmApi(apiUrl, apiKey);
@@ -141,6 +153,12 @@ export async function pullReportsFromApi(
     apiReports = await api.fetchReportTemplates();
     outputChannel.verbose(`Found ${apiReports.length} reports on API`);
   } catch (e: unknown) {
+    // Servers without the reporting module answer 404 (or 403 without a sponsorship)
+    const status = e instanceof AxiosError ? e.response?.status : undefined;
+    if (status === 404 || status === 403) {
+      outputChannel.appendLine('  ⏭️ Reporting is not available on this server, skipping reports');
+      return result;
+    }
     const msg = toErrorMessage(e);
     result.errors.push(`Failed to fetch reports: ${msg}`);
     outputChannel.appendLine(`❌ ${msg}`);
@@ -149,9 +167,11 @@ export async function pullReportsFromApi(
 
   const keptFiles = new Set<string>();
 
+  const folders = new PathAllocator();
+  apiReports.sort((a, b) => a.id - b.id);
   for (const r of apiReports) {
     try {
-      const reportFolder = buildReportFolder(syncFolder, r.name);
+      const reportFolder = folders.claim(buildReportFolder(syncFolder, r.name), true);
       const metaFile = metaPath(reportFolder);
       keptFiles.add(metaFile);
 
@@ -164,18 +184,6 @@ export async function pullReportsFromApi(
       const currentHash = computeReportHash(content.template_md, content.template_css, content.template_variables);
       const existingMeta = readFile(metaFile);
 
-      if (existingMeta !== null) {
-        try {
-          const existing: ReportMeta = JSON.parse(existingMeta);
-          if (existing.code_hash === currentHash) {
-            existing.ids[hashUrl(apiUrl)] = r.id;
-            writeFile(metaFile, JSON.stringify(existing, null, 2));
-            result.skipped++;
-            continue;
-          }
-        } catch { /* parse error, rewrite */ }
-      }
-
       const meta: ReportMeta = {
         name: r.name,
         type: r.type,
@@ -184,6 +192,37 @@ export async function pullReportsFromApi(
         ids: { [hashUrl(apiUrl)]: r.id },
         code_hash: currentHash,
       };
+      meta.meta_hash = computeReportMetaHash(meta);
+
+      const local = existingMeta !== null ? readReportFiles(reportFolder) : null;
+      if (local) {
+        const stored = local.meta;
+        const localHash = computeReportHash(local.content.template_md, local.content.template_css, local.content.template_variables);
+        const localMetaHash = computeReportMetaHash(stored);
+        const baseMetaHash = stored.meta_hash || localMetaHash;
+        const apiChanged = currentHash !== stored.code_hash || meta.meta_hash !== baseMetaHash;
+        const localChanged = localHash !== stored.code_hash || localMetaHash !== baseMetaHash;
+
+        if (!apiChanged || (localHash === currentHash && localMetaHash === meta.meta_hash)) {
+          stored.ids = { ...stored.ids, [hashUrl(apiUrl)]: r.id };
+          stored.code_hash = localHash === currentHash ? currentHash : stored.code_hash;
+          if (!stored.meta_hash) stored.meta_hash = localMetaHash;
+          writeFile(metaFile, JSON.stringify(stored, null, 2));
+          result.skipped++;
+          continue;
+        }
+        if (localChanged) {
+          const choice = resolveConflict
+            ? await resolveConflict(reportFolder, local.content.template_md, content.template_md)
+            : 'api';
+          if (choice !== 'api') {
+            outputChannel.appendLine(`  ⏭️ Kept local: reports/${path.basename(reportFolder)}`);
+            result.skipped++;
+            continue;
+          }
+        }
+        meta.ids = { ...stored.ids, [hashUrl(apiUrl)]: r.id };
+      }
 
       writeReportFiles(reportFolder, meta, content);
       outputChannel.appendLine(`  📄 ${r.name} (${r.type})`);
@@ -201,13 +240,15 @@ export async function pullReportsFromApi(
       if (entry.name.startsWith('.')) continue;
       const metaFile = path.join(reportsDir, entry.name, 'meta.json');
       if (!keptFiles.has(metaFile)) {
+        // Only remove folders this API knows about; drafts without an id are kept for push
         const metaRaw = readFile(metaFile);
-        let shouldDelete = true;
+        let shouldDelete = false;
         if (metaRaw) {
           try {
             const meta: ReportMeta = JSON.parse(metaRaw);
-            const otherApis = Object.keys(meta.ids).filter(h => h !== hashUrl(apiUrl));
-            shouldDelete = otherApis.length === 0;
+            const ids = meta.ids || {};
+            const otherApis = Object.keys(ids).filter(h => h !== hashUrl(apiUrl));
+            shouldDelete = ids[hashUrl(apiUrl)] !== undefined && otherApis.length === 0;
           } catch { /* ok */ }
         }
         if (shouldDelete) {
@@ -263,7 +304,9 @@ export async function pushReportsToApi(
     const { meta, content } = parsed;
     const currentHash = computeReportHash(content.template_md, content.template_css, content.template_variables);
 
-    if (currentHash === meta.code_hash) {
+    // Reports pulled before meta_hash existed count as unchanged metadata
+    const metaChanged = !!meta.meta_hash && computeReportMetaHash(meta) !== meta.meta_hash;
+    if (currentHash === meta.code_hash && !metaChanged) {
       result.skipped++;
       continue;
     }
@@ -307,6 +350,7 @@ export async function pushReportsToApi(
       try {
         await api.updateReportTemplate(existingId, payload);
         meta.code_hash = currentHash;
+        meta.meta_hash = computeReportMetaHash(meta);
         writeReportFiles(reportFolder, meta, content);
         result.pushed++;
         outputChannel.appendLine(`  📤 Updated: reports/${entry.name}`);
@@ -335,6 +379,7 @@ export async function pushReportsToApi(
         const created = await api.createReportTemplate(payload);
         meta.ids[hashUrl(apiUrl)] = created.id;
         meta.code_hash = currentHash;
+        meta.meta_hash = computeReportMetaHash(meta);
         writeReportFiles(reportFolder, meta, content);
         result.created++;
         outputChannel.appendLine(`  ✅ Created: reports/${entry.name} (ID: ${created.id})`);
