@@ -107,7 +107,7 @@ Supports `# ` (PowerShell/Python/Shell/Nushell), `REM ` (Batch), `// ` (Deno/JS/
 
 ## CLI
 
-The `trmm-sync` CLI handles the same sync operations for cron, CI/CD, or headless use.
+The `trmm-sync` CLI handles the same sync operations for cron, CI/CD, or headless use. It needs Node.js 22 or newer.
 
 ### Commands
 
