@@ -64,6 +64,21 @@ The sync folder is a regular git repo and every pull and push is committed. The 
 
 With `trmm.enableGitHistory` on, the history is also stored on the server as a hidden script so other machines can fast-forward to it. Histories larger than 5 MB are not uploaded, since large script bodies can exhaust the memory of a small TRMM server.
 
+## TRMM Permissions
+
+The API key must belong to a TRMM user whose role has the permissions needed for the features you enable:
+
+| Feature | Required TRMM role flags |
+|---------|--------------------------|
+| Pull scripts/snippets | `can_list_scripts` |
+| Push, create, update, or delete scripts/snippets | `can_list_scripts` and `can_manage_scripts` (push reads the server copy first to detect changes made in TRMM) |
+| Agent picker and auth debug | `can_list_agents` |
+| Test scripts on agents | `can_list_agents`, `can_run_scripts`, plus access to the target agent's client/site if role scoping is enabled |
+| Report template sync (Enterprise reporting only) | `can_view_reports` for pull, `can_manage_reports` for push/create/update/delete |
+| Test scripts on the TRMM server | `can_run_server_scripts`, with server scripts enabled in TRMM global settings |
+
+API keys inherit the permissions of the owning TRMM user. A superuser role also satisfies these checks, but a narrowly scoped role with only the permissions above is usually enough.
+
 ## Settings
 
 | Setting | Default | What it does |
