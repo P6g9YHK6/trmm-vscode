@@ -261,7 +261,7 @@
     "test:integration": "node esbuild.js && tsc -p tsconfig.integration.json && node out-test/test-integration/runTest.js"
   },
   "devDependencies": {
-    "@types/jsdom": "~28.0.3",
+    "@types/jsdom": "~30.0.0",
     "@types/mocha": "~10.0.10",
     "@types/node": "^22.20.7",
     "@types/vscode": "~1.106.0",
