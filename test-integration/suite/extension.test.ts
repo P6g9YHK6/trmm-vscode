@@ -70,9 +70,13 @@ describe('TRMM extension in VS Code', () => {
   });
 
   it('auto-pushes a script when it is saved', async () => {
+    const diskHash = () => /code_hash:\s*(\S+)/.exec(fs.readFileSync(hello, 'utf8'))?.[1];
+    const before = diskHash();
     const editor = await openAndEdit(hello, 'Write-Host hello', 'Write-Host saved');
     await editor.document.save();
-    await waitFor(async () => (await serverScript('Hello'))?.script_body === 'Write-Host saved', 'auto-push');
+    // Auto-push rewrites the file with the new hash after the upload, wait for that too
+    // or it races the next test on slow runners
+    await waitFor(async () => (await serverScript('Hello'))?.script_body === 'Write-Host saved' && diskHash() !== before, 'auto-push');
   });
 
   it('Push Current File saves a dirty editor and pushes it', async () => {
@@ -120,7 +124,9 @@ describe('TRMM extension in VS Code', () => {
     await new Promise(r => setTimeout(r, 1500));
     const after = await api<{ method: string }[]>('/__test__/requests');
     assert.deepStrictEqual(after.slice(before).filter(r => r.method !== 'GET'), []);
-    fs.rmSync(sibling, { recursive: true, force: true });
+    // Windows keeps the folder busy while the file is open or watched
+    await vscode.commands.executeCommand('workbench.action.closeActiveEditor');
+    fs.rmSync(sibling, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 });
   });
 
   it('runs a full sync, keeping the local side of the open conflict', async () => {

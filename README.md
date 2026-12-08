@@ -1,6 +1,6 @@
 # TRMM Script Manager
 
-[![CI](https://github.com/P6g9YHK6/trmm-vscode/actions/workflows/ci.yml/badge.svg)](https://github.com/P6g9YHK6/trmm-vscode/actions)
+[![CI](https://github.com/P6g9YHK6/trmm-vscode/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/P6g9YHK6/trmm-vscode/actions/workflows/ci.yml?query=branch%3Amain)
 [![License](https://img.shields.io/badge/license-MPL--2.0-blue)](LICENSE)
 
 Sync [Tactical RMM](https://tacticalrmm.com/) scripts, snippets, and report templates between your API and VS Code.
