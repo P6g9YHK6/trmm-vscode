@@ -124,7 +124,9 @@ describe('TRMM extension in VS Code', () => {
     await new Promise(r => setTimeout(r, 1500));
     const after = await api<{ method: string }[]>('/__test__/requests');
     assert.deepStrictEqual(after.slice(before).filter(r => r.method !== 'GET'), []);
-    fs.rmSync(sibling, { recursive: true, force: true });
+    // Windows keeps the folder busy while the file is open or watched
+    await vscode.commands.executeCommand('workbench.action.closeActiveEditor');
+    fs.rmSync(sibling, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 });
   });
 
   it('runs a full sync, keeping the local side of the open conflict', async () => {
