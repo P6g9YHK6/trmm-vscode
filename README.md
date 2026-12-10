@@ -1,7 +1,9 @@
 # TRMM Script Manager
 
 [![CI](https://github.com/P6g9YHK6/trmm-vscode/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/P6g9YHK6/trmm-vscode/actions/workflows/ci.yml?query=branch%3Amain)
-[![License](https://img.shields.io/badge/license-MPL--2.0-blue)](LICENSE)
+[![VS Code Marketplace](https://badgen.net/vs-marketplace/v/P6g9YHK6.trmm-vscode)](https://marketplace.visualstudio.com/items?itemName=P6g9YHK6.trmm-vscode)
+[![Open VSX](https://img.shields.io/open-vsx/v/P6g9YHK6/trmm-vscode?label=Open%20VSX)](https://open-vsx.org/extension/P6g9YHK6/trmm-vscode)
+[![License](https://img.shields.io/github/license/P6g9YHK6/trmm-vscode)](LICENSE)
 
 Sync [Tactical RMM](https://tacticalrmm.com/) scripts, snippets, and report templates between your API and VS Code.
 
@@ -9,21 +11,21 @@ On first install, a setup wizard walks you through configuring the API URL, key,
 
 ## Download
 
-[![VS Code Marketplace](https://badgen.net/vs-marketplace/v/P6g9YHK6.trmm-vscode)](https://marketplace.visualstudio.com/items?itemName=P6g9YHK6.trmm-vscode)
-[![Open VSX](https://img.shields.io/open-vsx/v/P6g9YHK6/trmm-vscode?label=Open%20VSX)](https://open-vsx.org/extension/P6g9YHK6/trmm-vscode)
-[![GitHub Release](https://img.shields.io/github/v/release/P6g9YHK6/trmm-vscode?label=GitHub)](https://github.com/P6g9YHK6/trmm-vscode/releases)
+- [VS Code Marketplace](https://marketplace.visualstudio.com/items?itemName=P6g9YHK6.trmm-vscode)
+- [Open VSX](https://open-vsx.org/extension/P6g9YHK6/trmm-vscode) (VSCodium, Cursor and other forks)
+- [GitHub Releases](https://github.com/P6g9YHK6/trmm-vscode/releases) (`.vsix` to install by hand)
 
-Quick links: [Changelog](./CHANGELOG.md) · [Issues](https://github.com/P6g9YHK6/trmm-vscode/issues) · [License](LICENSE)
+Quick links: [Changelog](https://github.com/P6g9YHK6/trmm-vscode/releases) · [Issues](https://github.com/P6g9YHK6/trmm-vscode/issues) · [License](LICENSE)
 
 ## Features
 
-- **Pull** — download scripts, snippets, and reports from API to local folder
-- **Push** — upload local changes; new files create on API
-- **Test** — run scripts on agents, see stdout/stderr in panel
+- **Pull**: download scripts, snippets, and reports from API to local folder
+- **Push**: upload local changes; new files create on API
+- **Test**: run scripts on agents, see stdout/stderr in panel
 - **Side Panel**: edit metadata fields and test scripts from the secondary side bar (needs VS Code 1.106 or newer)
-- **CLI** — `trmm-sync` for cron/CI/CD and headless use (supports env vars)
-- **Setup Wizard** — guided first-run configuration, re-runnable from command palette
-- **Multi-Instance** — track script IDs across TRMM instances with hash-based IDs
+- **CLI**: `trmm-sync` for cron/CI/CD and headless use (supports env vars)
+- **Setup Wizard**: guided first-run configuration, re-runnable from command palette
+- **Multi-Instance**: track script IDs across TRMM instances with hash-based IDs
 
 ## Supported Languages
 
@@ -83,9 +85,9 @@ API keys inherit the permissions of the owning TRMM user. A superuser role also 
 
 | Setting | Default | What it does |
 |---------|---------|-------------|
-| `trmm.apiUrl` | — | API base URL |
-| `trmm.apiKey` | — | API key (stored in OS keychain, not settings) |
-| `trmm.syncFolder` | — | Local folder for synced scripts |
+| `trmm.apiUrl` |: | API base URL |
+| `trmm.apiKey` |: | API key (stored in OS keychain, not settings) |
+| `trmm.syncFolder` |: | Local folder for synced scripts |
 | `trmm.autoPush` | `false` | Push to API automatically on save |
 | `trmm.paranoidMode` | `2` | Confirmation threshold: 0=off, 1=confirm every file, 2=warn from 2nd, etc. |
 | `trmm.conflictStrategy` | `ask` | How to resolve local/API conflicts |
@@ -140,16 +142,16 @@ The `trmm-sync` CLI handles the same sync operations for cron, CI/CD, or headles
 | `-u, --api-url` | `TRMM_API_URL` | API base URL |
 | `-k, --api-key` | `TRMM_API_KEY` | API key |
 | `-d, --sync-folder` | `TRMM_SYNC_FOLDER` | Local sync folder |
-| `-c, --conflict` | — | Conflict strategy: `local` or `api` (default: `api`) |
+| `-c, --conflict` |: | Conflict strategy: `local` or `api` (default: `api`) |
 | `-p, --paranoid` | `TRMM_PARANOID` | Confirm before mutations |
 | `-v, --verbose` | `TRMM_VERBOSE` | Verbose output |
-| `--enable-scripts` | — | Script sync on/off (default: true) |
-| `--enable-reports` | — | Report sync on/off (default: true) |
+| `--enable-scripts` |: | Script sync on/off (default: true) |
+| `--enable-reports` |: | Report sync on/off (default: true) |
 | `--enable-git-history` | `TRMM_GIT_HISTORY` | Git history sync on/off (default: false) |
-| `--stale-strategy` | — | `skip` or `overwrite` (default: `skip`) |
-| `--strip-metadata` | — | Strip metadata on push (default: true) |
+| `--stale-strategy` |: | `skip` or `overwrite` (default: `skip`) |
+| `--strip-metadata` |: | Strip metadata on push (default: true) |
 | `--git-url, -g` | `TRMM_GIT_URL` | Git repo URL for import |
-| `--git-path` | — | Subfolder within repo for import |
+| `--git-path` |: | Subfolder within repo for import |
 
 ### Examples
 
@@ -160,6 +162,10 @@ trmm-sync sync -u https://rmm-api.example.com -k token123 -d /opt/scripts
 trmm-sync import -g https://github.com/acme/toolkit.git --git-path scripts/ -d /opt/scripts
 ```
 
+## Contributing
+
+See [CONTRIBUTING.md](CONTRIBUTING.md) before opening a pull request, and [SECURITY.md](SECURITY.md) to report a vulnerability privately.
+
 ## License
 
-MPL-2.0
+[MPL-2.0](LICENSE)

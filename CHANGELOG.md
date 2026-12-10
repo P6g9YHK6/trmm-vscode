@@ -1,5 +1,7 @@
 # Changelog
 
+Not updated after 0.40.0. The release notes of every version since are on [GitHub Releases](https://github.com/P6g9YHK6/trmm-vscode/releases).
+
 ## 0.40.0
 2026-06-11
 
